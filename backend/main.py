@@ -1019,30 +1019,36 @@ async def nearby_services(data: ServiceSearchRequest, response: Response):
         logger.warning("2GIS search unavailable: TWOGIS_API_KEY is unset")
         raise HTTPException(503, "Поиск по 2ГИС не настроен на сервере.")
 
-    async with httpx.AsyncClient(timeout=8.0) as client:
-        try:
-            upstream = await client.get(
-                "https://catalog.api.2gis.com/3.0/items",
-                params={
-                    "q": "кузовной ремонт", "point": f"{data.longitude},{data.latitude}",
-                    "radius": 5000, "type": "branch", "sort": "distance", "page_size": 15,
-                    "fields": "items.point", "key": TWOGIS_API_KEY,
-                },
-            )
-        except httpx.RequestError as exc:
-            logger.warning("2GIS search connection failure: %s", type(exc).__name__)
-            raise HTTPException(502, "Не удалось подключиться к каталогу 2ГИС.") from None
-
+    point = f"{data.longitude},{data.latitude}"
+    params = {
+        "q": "кузовной ремонт", "point": point, "radius": 5000, "type": "branch",
+        "page_size": 10, "fields": "items.point", "key": TWOGIS_API_KEY,
+    }
     try:
-        payload = upstream.json()
-    except ValueError:
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
-    meta = payload.get("meta")
-    code = str(meta.get("code", upstream.status_code)) if isinstance(meta, dict) else str(upstream.status_code)
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            # Some catalog configurations reject sorting options. The radius and
+            # local distance calculation still apply to the fallback results.
+            for options in ({"sort": "distance", "sort_point": point}, {}):
+                upstream = await client.get(
+                    "https://catalog.api.2gis.com/3.0/items", params={**params, **options},
+                )
+                try:
+                    payload = upstream.json()
+                except ValueError:
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                meta = payload.get("meta")
+                code = str(meta.get("code", upstream.status_code)) if isinstance(meta, dict) else str(upstream.status_code)
+                if upstream.status_code != 400 and code != "400":
+                    break
+                if options:
+                    logger.warning("2GIS rejected distance sorting; retrying catalog search without sort parameters")
+    except httpx.RequestError as exc:
+        logger.warning("2GIS search connection failure: %s", type(exc).__name__)
+        raise HTTPException(502, "Не удалось подключиться к каталогу 2ГИС.") from None
     if upstream.status_code in (401, 403) or code in ("401", "403"):
-        logger.warning("2GIS search refused access: status=%s", upstream.status_code)
+        logger.warning("2GIS search refused access: status=%s", code if code in ("401", "403") else upstream.status_code)
         raise HTTPException(502, "2ГИС отклонил доступ к каталогу. Проверьте ключ и разрешения Places API.")
     if upstream.status_code == 429 or code == "429":
         logger.warning("2GIS search rate limited: status=%s", upstream.status_code)
@@ -1057,6 +1063,7 @@ async def nearby_services(data: ServiceSearchRequest, response: Response):
         raise HTTPException(502, "2ГИС не вернул список автосервисов.")
 
     services = []
+    has_coordinates = False
     origin_lat = math.radians(data.latitude)
     for item in items:
         if not isinstance(item, dict):
@@ -1069,6 +1076,7 @@ async def nearby_services(data: ServiceSearchRequest, response: Response):
             continue
         if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not item.get("name"):
             continue
+        has_coordinates = True
         lat_radians = math.radians(lat)
         haversine = (
             math.sin((lat_radians - origin_lat) / 2) ** 2
@@ -1082,6 +1090,9 @@ async def nearby_services(data: ServiceSearchRequest, response: Response):
                 "latitude": lat, "longitude": lon, "distance_km": distance_km,
             })
     response.headers["Cache-Control"] = "no-store"
+    if items and not has_coordinates:
+        logger.warning("2GIS returned listings without usable coordinates")
+        raise HTTPException(502, "2ГИС вернул организации без координат. Проверьте доступ ключа к полю items.point.")
     return {"services": sorted(services, key=lambda item: item["distance_km"])[:5]}
 
 

@@ -422,6 +422,15 @@
     .dmg-part img { display: block; width: min(100%, 280px); aspect-ratio: 3 / 2; object-fit: cover; border-radius: 6px; }
     .dmg-part figcaption { margin-top: 4px; color: var(--muted); font-size: 12px; }
     .dmg-description { font-size: 13px; color: #444; line-height: 1.5; margin-bottom: 10px; }
+    .dmg-details { margin-top: 12px; border: 1px solid var(--border); border-radius: 8px; }
+    .dmg-details summary {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 9px 12px; font-size: 13px; font-weight: 500; cursor: pointer; list-style: none;
+    }
+    .dmg-details summary::-webkit-details-marker { display: none; }
+    .dmg-details summary::after { content: '+'; font-size: 17px; line-height: 1; }
+    .dmg-details[open] summary::after { content: '−'; }
+    .dmg-details .dmg-description { margin: 0; padding: 0 12px 12px; }
 
     .dmg-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
     .tag {
@@ -2047,7 +2056,7 @@
             </div>
             <div class="dmg-location">${esc(d.location)}</div>
             ${renderPartImage(d.location)}
-            <div class="dmg-description">${esc(d.description)}</div>
+            ${damageCount > 1 && d.description ? `<div class="dmg-description">${esc(d.description)}</div>` : ''}
             <div class="dmg-tags">
               ${d.size_label ? `<div class="tag">Размер: ${esc(d.size_label)}</div>` : ''}
               <div class="tag">${esc(d.repair_method)}</div>
@@ -2062,6 +2071,10 @@
               <div class="dmg-cost-value">${d.estimated_cost_rub ? fmtRange(d.estimated_cost_rub.min, d.estimated_cost_rub.max) : 'Уточняется после осмотра'}</div>
             </div>`}
             ${d.repair_method === 'замена детали' ? partPriceForm() : ''}
+            ${damageCount === 1 && d.description ? `<details class="dmg-details">
+              <summary>Подробнее о повреждении</summary>
+              <div class="dmg-description">${esc(d.description)}</div>
+            </details>` : ''}
           </div>`;
       });
     }
@@ -2559,8 +2572,8 @@
     if (matches.length !== 1) return '';
     const [file, title] = matches[0];
     return `<figure class="dmg-part">
-      <img src="/img/body-parts/${file}.webp" alt="${title}" width="360" height="240">
-      <figcaption>${title} · иллюстрация детали</figcaption>
+      <img src="/img/body-parts/${file}.webp?v=2" alt="${title}" width="360" height="240">
+      <figcaption>${title} · 3D-иллюстрация детали</figcaption>
     </figure>`;
   }
 
@@ -3075,6 +3088,7 @@
           const actionRow = doc.querySelector('.action-row');
           if (actionRow) actionRow.style.display = 'none';
           doc.querySelectorAll('.part-price details').forEach(details => { details.style.display = 'none'; });
+          doc.querySelectorAll('.dmg-details').forEach(details => { details.open = true; });
 
           // Вставляем блок с фото и типом осмотра в начало resultWrap
           const rw = doc.getElementById('resultWrap');

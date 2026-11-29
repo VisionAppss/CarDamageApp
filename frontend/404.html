@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, follow">
+  <title>Страница не найдена — CarScan</title>
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+  <style>
+    :root { color-scheme: dark; font-family: "Helvetica Neue", Arial, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #f4f6f8; background: #0e151b; }
+    .page {
+      display: grid; grid-template-rows: auto 1fr; min-height: 100vh;
+      padding: clamp(22px, 5vw, 78px);
+      background: linear-gradient(90deg, #0e151b 4%, #0e151bd9 36%, #0e151b33),
+        url('/img/promo2/graphite-road.webp') right center / cover no-repeat;
+    }
+    .brand { color: inherit; text-decoration: none; font-size: 24px; font-weight: 650; }
+    main { max-width: 620px; align-self: center; padding: 48px 0 72px; }
+    .code { margin: 0; color: #ff5964; font-size: clamp(64px, 16vw, 150px); line-height: .9; font-weight: 300; }
+    h1 { margin: 20px 0 12px; font-size: clamp(27px, 5vw, 52px); line-height: 1.1; font-weight: 450; }
+    main p:not(.code) { max-width: 34ch; margin: 0 0 26px; color: #d4dce2; line-height: 1.6; }
+    .button { display: inline-block; padding: 12px 18px; border-radius: 8px; background: #c91f2b; color: #fff; text-decoration: none; }
+    a:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+    .button:hover { background: #a91823; }
+    @media (max-width: 540px) {
+      .page { background-image: linear-gradient(#0e151b 1%, #0e151be8 48%, #0e151b66), url('/img/promo2/graphite-road.webp'); }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header><a class="brand" href="/">CarScan</a></header>
+    <main>
+      <p class="code" aria-hidden="true">404</p>
+      <h1>Страница не найдена</h1>
+      <p>Проверьте адрес или вернитесь на главную, чтобы начать анализ автомобиля по фото.</p>
+      <a class="button" href="/">На главную <span aria-hidden="true">→</span></a>
+    </main>
+  </div>
+</body>
+</html>
