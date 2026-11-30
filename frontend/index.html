@@ -418,9 +418,9 @@
       border-style: solid;
     }
     .dmg-location { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
-    .dmg-part { margin: 0 0 12px; }
-    .dmg-part img { display: block; width: min(100%, 280px); aspect-ratio: 3 / 2; object-fit: cover; border-radius: 6px; }
-    .dmg-part figcaption { margin-top: 4px; color: var(--muted); font-size: 12px; }
+    .dmg-part { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 12px; }
+    .dmg-part img { display: block; width: min(100%, 156px); height: auto; aspect-ratio: 3 / 2; object-fit: contain; border-radius: 6px; background: #f4f4f2; }
+    .dmg-part figcaption { color: var(--muted); font-size: 12px; }
     .dmg-description { font-size: 13px; color: #444; line-height: 1.5; margin-bottom: 10px; }
     .dmg-details { margin-top: 12px; border: 1px solid var(--border); border-radius: 8px; }
     .dmg-details summary {
@@ -2558,21 +2558,40 @@
   const bodyPartImages = [
     ['front-bumper', 'Передний бампер', /передн\S*\s+бампер|бампер\S*\s+спереди/i],
     ['hood', 'Капот', /капот/i],
-    ['headlight', 'Фара', /фар[ауыое]|фар\b/i],
+    ['headlight', 'Фара', /(?:^|[^\p{L}])фар(?:а|у|ы|е|ой|ами|ам|ах)?(?!\p{L})/iu],
     ['fender', 'Крыло', /крыл[оаеуы]/i],
     ['door', 'Дверь', /двер[ьиьюея]/i],
     ['rocker', 'Порог', /порог/i],
     ['rear-bumper', 'Задний бампер', /задн\S*\s+бампер|бампер\S*\s+сзади/i],
     ['trunk', 'Крышка багажника', /багажник/i],
-    ['taillight', 'Задний фонарь', /фонар[ьяюеий]/i]
+    ['taillight', 'Задний фонарь', /фонар[ьяюеий]/i],
+    ['mirror', 'Боковое зеркало', /зеркал/i],
+    ['windshield', 'Лобовое стекло', /лобов\p{L}*\s+ст[её]кл/iu],
+    ['roof', 'Крыша', /крыш(?:а|и|у|е|ей)(?!\p{L})/iu],
+    ['rear-window', 'Заднее стекло', /задн\p{L}*\s+ст[её]кл/iu],
+    ['grille', 'Решётка радиатора', /реш[её]тк\p{L}*\s+радиатор/iu]
   ];
 
   function renderPartImage(location) {
     const matches = bodyPartImages.filter(part => part[2].test(location || ''));
     if (matches.length !== 1) return '';
-    const [file, title] = matches[0];
+    let [file, title] = matches[0];
+    if (file === 'door') {
+      const sides = [
+        ['left', 'левая', /(?:^|[^\p{L}])(?:лев\p{L}*|слева)(?!\p{L})/iu],
+        ['right', 'правая', /(?:^|[^\p{L}])(?:прав\p{L}*|справа)(?!\p{L})/iu]
+      ].filter(side => side[2].test(location));
+      const rows = [
+        ['front', 'Передняя', /(?:^|[^\p{L}])передн\p{L}*/iu],
+        ['rear', 'Задняя', /(?:^|[^\p{L}])задн\p{L}*/iu]
+      ].filter(row => row[2].test(location));
+      if (sides.length === 1 && rows.length === 1) {
+        file = `door-${rows[0][0]}-${sides[0][0]}`;
+        title = `${rows[0][1]} ${sides[0][1]} дверь`;
+      }
+    }
     return `<figure class="dmg-part">
-      <img src="/img/body-parts/${file}.webp?v=2" alt="${title}" width="360" height="240">
+      <img src="/img/body-parts/${file}.webp?v=2" alt="${title}" width="156" height="104">
       <figcaption>${title} · 3D-иллюстрация детали</figcaption>
     </figure>`;
   }
