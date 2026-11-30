@@ -1726,7 +1726,7 @@
     status.textContent = 'Загружаем фото объявления…';
     hideError();
     try {
-      const res = await fetch('/api/listing/photos', {
+      const res = await fetch('/api/admin/listing/photos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: document.getElementById('listingUrl').value.trim() })
@@ -3021,6 +3021,9 @@
         return;
       }
       document.getElementById('adminSticker').hidden = false;
+      const listingForm = document.getElementById('listingForm');
+      listingForm.hidden = false;
+      listingForm.addEventListener('submit', importListing);
     }
     uploadZone    = document.getElementById('uploadZone');
     fileInput     = document.getElementById('fileInput');
@@ -3053,7 +3056,6 @@
       loadServicesFromPageLocation();
     });
     pageLocationRequest = requestPageLocation();
-    document.getElementById('listingForm').addEventListener('submit', importListing);
 
     initAuth();
 

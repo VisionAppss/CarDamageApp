@@ -1004,7 +1004,7 @@ async def submit_feedback(data: FeedbackData):
     return {"ok": True}
 
 
-@app.post("/listing/photos")
+@app.post("/admin/listing/photos", dependencies=[Depends(require_admin)])
 async def listing_photos(data: ListingPhotoRequest):
     try:
         photos = await import_listing_photos(data.url)
