@@ -1936,7 +1936,8 @@
     return `<div class="part-price">
       <p class="part-price-status" role="status">Цена детали не подтверждена</p>
       <details>
-        <summary>Проверить цену по OEM</summary>
+        <summary>Проверить цену по OEM · пилот</summary>
+        <p class="parts-note">Прайс отдельных поставщиков и складов. Цена и наличие в вашем регионе могут отличаться.</p>
         <form class="part-quote">
           <label>Автомобиль по каталогу <input name="vehicle" list="partsVehicles" maxlength="120" required></label>
           <label>OEM детали <input name="oem" maxlength="60" required></label>
@@ -1957,7 +1958,7 @@
     button.disabled = true;
     status.textContent = 'Проверяем прайс…';
     try {
-      const response = await fetch('/api/parts/quote', {
+      const response = await fetch('/api/admin/parts/quote', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2070,7 +2071,7 @@
               <div class="dmg-cost-label">${json.estimate_excludes_parts ? 'Стоимость работ' : 'Стоимость ремонта'}</div>
               <div class="dmg-cost-value">${d.estimated_cost_rub ? fmtRange(d.estimated_cost_rub.min, d.estimated_cost_rub.max) : 'Уточняется после осмотра'}</div>
             </div>`}
-            ${d.repair_method === 'замена детали' ? partPriceForm() : ''}
+            ${adminAnalysis && d.repair_method === 'замена детали' ? partPriceForm() : ''}
             ${damageCount === 1 && d.description ? `<details class="dmg-details">
               <summary>Подробнее о повреждении</summary>
               <div class="dmg-description">${esc(d.description)}</div>
@@ -2559,7 +2560,7 @@
     ['front-bumper', 'Передний бампер', /передн\S*\s+бампер|бампер\S*\s+спереди/i],
     ['hood', 'Капот', /капот/i],
     ['headlight', 'Фара', /(?:^|[^\p{L}])фар(?:а|у|ы|е|ой|ами|ам|ах)?(?!\p{L})/iu],
-    ['fender', 'Крыло', /крыл[оаеуы]/i],
+    ['fender', 'Крыло', /(?:^|[^\p{L}])крыл[оаеуы](?!\p{L})/iu],
     ['door', 'Дверь', /двер[ьиьюея]/i],
     ['rocker', 'Порог', /порог/i],
     ['rear-bumper', 'Задний бампер', /задн\S*\s+бампер|бампер\S*\s+сзади/i],
@@ -2569,7 +2570,13 @@
     ['windshield', 'Лобовое стекло', /лобов\p{L}*\s+ст[её]кл/iu],
     ['roof', 'Крыша', /крыш(?:а|и|у|е|ей)(?!\p{L})/iu],
     ['rear-window', 'Заднее стекло', /задн\p{L}*\s+ст[её]кл/iu],
-    ['grille', 'Решётка радиатора', /реш[её]тк\p{L}*\s+радиатор/iu]
+    ['grille', 'Решётка радиатора', /реш[её]тк\p{L}*\s+радиатор/iu],
+    ['wheel-arch-lower', 'Нижняя часть кузова у колёсной арки', /нижн\p{L}*\s+част\p{L}*\s+кузов\p{L}*.*(?:ар[кч]|колес|колёс)/iu],
+    ['wheel-arch-liner', 'Подкрылок', /подкрыл|локер/iu],
+    ['b-pillar', 'Средняя стойка кузова', /(?:средн|центральн)\p{L}*\s+стойк/iu],
+    ['a-pillar', 'Передняя стойка кузова', /передн\p{L}*\s+стойк/iu],
+    ['rear-quarter', 'Задняя боковина', /задн\p{L}*\s+(?:боковин|четверт)/iu],
+    ['fuel-flap', 'Лючок топливного бака', /люч(?:о)?к\p{L}*\s+(?:бензобак|топлив|бак)/iu]
   ];
 
   function renderPartImage(location) {

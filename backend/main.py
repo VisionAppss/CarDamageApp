@@ -297,6 +297,7 @@ Context:
 
 Instructions:
 - Identify ALL visible damage
+- Use one short sentence per description and avoid repeating it in recommendations
 - Provide a repair cost range in RUB only when supported by the photos and the specified repair scenario
 - If unsure about something, set low confidence and recommend in-person inspection
 - Describe damage location and repair method in Russian
@@ -334,6 +335,7 @@ ai_client = openai.AsyncOpenAI(
     max_retries=0,
 )
 VISION_DEADLINE_SECONDS = 105
+VISION_MAX_OUTPUT_TOKENS = 8000
 TWOGIS_API_KEY = os.getenv('TWOGIS_API_KEY', '').strip()
 
 
@@ -1096,7 +1098,7 @@ async def nearby_services(data: ServiceSearchRequest, response: Response):
     return {"services": sorted(services, key=lambda item: item["distance_km"])[:5]}
 
 
-@app.post("/parts/quote")
+@app.post("/admin/parts/quote", dependencies=[Depends(require_admin)])
 async def parts_quote(data: PartPriceRequest, response: Response):
     response.headers["Cache-Control"] = "no-store"
     path = resolve_catalog_path(os.getenv("CARSCAN_PARTS_CSV"))
@@ -1236,7 +1238,7 @@ async def run_analysis(
             response = await ai_client.chat.completions.create(
                 model=vision_model_id,
                 temperature=0.1,
-                max_tokens=8000,
+                max_tokens=VISION_MAX_OUTPUT_TOKENS,
                 messages=messages,
             )
     except (TimeoutError, openai.APITimeoutError) as exc:
@@ -1259,19 +1261,37 @@ async def run_analysis(
             headers={"X-Analysis-Error": f"vision_http_{status}"},
         ) from exc
 
-    finish_reason = response.choices[0].finish_reason if response.choices else None
-    raw = response.choices[0].message.content if response.choices else None
-    if not raw:
-        detail = "Модель вернула пустой ответ"
+    choice = response.choices[0] if response.choices else None
+    finish_reason = choice.finish_reason if choice else None
+    raw = (choice.message.content or "").strip() if choice else ""
+    if finish_reason == "length" or not raw:
+        usage = response.usage
+        completion_details = getattr(usage, "completion_tokens_details", None)
+        logger.warning(
+            "Vision response incomplete: id=%s provider=%s model=%s finish_reason=%s "
+            "photos=%d bytes=%d max_output_tokens=%d prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s",
+            report_id, VISION_PROVIDER, vision_model, finish_reason, len(images), total_bytes,
+            VISION_MAX_OUTPUT_TOKENS, getattr(usage, "prompt_tokens", None),
+            getattr(usage, "completion_tokens", None), getattr(completion_details, "reasoning_tokens", None),
+        )
         if finish_reason == "length":
-            detail = "Модель вернула пустой ответ (превышен лимит токенов)"
-        raise HTTPException(status_code=502, detail=detail)
+            raise HTTPException(
+                502, "Модель не успела завершить отчёт в лимите ответа. Попробуйте проанализировать меньше ракурсов за один раз.",
+                headers={"X-Analysis-Error": "vision_output_limit"},
+            )
+        raise HTTPException(
+            502, "Модель не вернула текст отчёта. Попробуйте повторить анализ.",
+            headers={"X-Analysis-Error": "vision_empty_response"},
+        )
     cleaned = clean_json(raw)
 
     try:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError:
         raise HTTPException(502, "Модель вернула некорректный ответ",
+                            headers={"X-Analysis-Error": "vision_invalid_json"})
+    if not isinstance(parsed, dict):
+        raise HTTPException(502, "Модель вернула некорректный формат отчёта",
                             headers={"X-Analysis-Error": "vision_invalid_json"})
 
     if parsed.get("error") == "no_vehicle":
