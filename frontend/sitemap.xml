@@ -24,4 +24,13 @@
     <changefreq>yearly</changefreq>
     <priority>0.2</priority>
   </url>
+  <url>
+    <loc>https://car-scan.ru/repair/door-dent/</loc>
+  </url>
+  <url>
+    <loc>https://car-scan.ru/repair/bumper-scratch/</loc>
+  </url>
+  <url>
+    <loc>https://car-scan.ru/repair/scratch-polish-or-paint/</loc>
+  </url>
 </urlset>

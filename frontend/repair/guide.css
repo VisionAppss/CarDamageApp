@@ -1,0 +1,62 @@
+:root {
+  color-scheme: dark;
+  font: 100%/1.6 "Helvetica Neue", Arial, sans-serif;
+  background: #10161d;
+  color: #f5f7fa;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.shell { width: min(70rem, calc(100% - 3rem)); margin-inline: auto; }
+.topbar { padding-block: 1.25rem; border-bottom: 1px solid #34404c; }
+.brand { font-size: 1.35rem; font-weight: 650; text-decoration: none; }
+a { color: inherit; }
+a:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+.hero {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  align-items: center;
+  gap: clamp(1.5rem, 5vw, 4rem);
+  padding-block: clamp(2rem, 6vw, 5rem);
+}
+h1, h2 { line-height: 1.12; font-weight: 550; }
+h1 { font-size: clamp(2rem, 5vw, 4rem); margin: 0 0 1.25rem; }
+h2 { font-size: clamp(1.4rem, 3vw, 2rem); margin: 0 0 0.75rem; }
+p { max-width: 65ch; color: #d1dbe5; margin: 0 0 1rem; }
+figure { margin: 0; }
+figure img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 1rem;
+}
+figcaption, .note { color: #b8c5d1; font-size: 0.9rem; margin-top: 0.5rem; }
+.cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  background: #bd1728;
+  padding: 0.7rem 1.1rem;
+  border-radius: 0.6rem;
+  text-decoration: none;
+}
+.cta:hover { background: #a61323; }
+section, .related { max-width: 52rem; margin-bottom: 2.5rem; }
+.estimate {
+  background: #1b2530;
+  border: 1px solid #34404c;
+  border-radius: 1rem;
+  padding: clamp(0.9rem, 3vw, 2rem);
+}
+.estimate p:last-child { margin-bottom: 0; }
+table { border-collapse: collapse; width: 100%; text-align: left; }
+th, td { padding: 0.6rem 0.45rem; border-bottom: 1px solid #425264; vertical-align: top; }
+th[scope="row"] { font-weight: 400; }
+td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.related { border-top: 1px solid #34404c; padding-top: 1.25rem; }
+.related ul { padding-inline-start: 1.15rem; }
+.related li + li { margin-top: 0.4rem; }
+@media (max-width: 42rem) {
+  .shell { width: calc(100% - 2rem); }
+  .hero { grid-template-columns: 1fr; }
+}
