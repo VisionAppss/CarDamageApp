@@ -1307,6 +1307,16 @@
 
     <div class="divider"></div>
 
+    <details class="part-price" id="analysisParts" hidden>
+      <summary>Передать модели цену из прайса по OEM</summary>
+      <p class="parts-note">Необязательно. Подтверждённая цена будет показана отдельно от стоимости работ.</p>
+      <div class="part-quote">
+        <label>Автомобиль по каталогу <input id="analysisPartsVehicle" list="partsVehicles" maxlength="120"></label>
+        <label>OEM детали <input id="analysisPartsOEM" maxlength="60"></label>
+        <label><input id="analysisPartsFitment" type="checkbox"> OEM подтверждён по VIN или каталогу для этой комплектации</label>
+      </div>
+    </details>
+
     <!-- Inspection type -->
     <div class="field" id="inspectionTypeField">
       <label class="field-label" for="inspectionType">Тип осмотра</label>
@@ -1871,6 +1881,11 @@
     currentFiles.forEach((f, i) => { if (i !== (mainPhotoIdx || 0)) fd.append('extra_files', f); });
     fd.append('inspection_type', selectedInspection);
     fd.append('photos_count', currentFiles.length);
+    if (adminAnalysis) {
+      fd.append('parts_vehicle', document.getElementById('analysisPartsVehicle').value.trim());
+      fd.append('parts_oem', document.getElementById('analysisPartsOEM').value.trim());
+      fd.append('parts_fitment_confirmed', String(document.getElementById('analysisPartsFitment').checked));
+    }
 
     track('analyze_started', { inspection_type: selectedInspection });
     let step = 1; setStep(1);
@@ -1954,6 +1969,17 @@
     </div>`;
   }
 
+  function formatPartQuote(quote) {
+    return [
+      fmt(Number(quote.price_rub), 2),
+      quote.price_type === 'wholesale' ? 'оптовая цена' : 'розничная цена',
+      quote.warehouse + ' · в наличии на дату снимка',
+      quote.snapshot_moscow.slice(0, 16).replace('T', ' ') + ' МСК',
+      'артикул ' + quote.supplier_sku,
+      quote.source
+    ].filter(Boolean).join(' · ');
+  }
+
   async function checkPartPrice(event) {
     const form = event.target.closest('.part-quote');
     if (!form) return;
@@ -1975,14 +2001,7 @@
       });
       if (!response.ok) throw new Error();
       const { quote, message } = await response.json();
-      status.textContent = message || [
-        fmt(Number(quote.price_rub), 2),
-        quote.price_type === 'wholesale' ? 'оптовая цена' : 'розничная цена',
-        quote.warehouse + ' · в наличии на дату снимка',
-        quote.snapshot_moscow.slice(0, 16).replace('T', ' ') + ' МСК',
-        'артикул ' + quote.supplier_sku,
-        quote.source
-      ].filter(Boolean).join(' · ');
+      status.textContent = message || formatPartQuote(quote);
     } catch {
       status.textContent = 'Цена детали не подтверждена';
     } finally {
@@ -2134,6 +2153,16 @@
       <button class="btn-outline" onclick="resetForm()">Новый анализ</button>
     </div>`;
 
+    const partReference = json.part_price_reference;
+    if (adminAnalysis && partReference) {
+      const price = partReference.quote ? formatPartQuote(partReference.quote) : partReference.message;
+      html += `<section class="card">
+        <h2>Цена детали по прайсу</h2>
+        <p>${esc(partReference.vehicle)} · OEM ${esc(partReference.oem)}</p>
+        <p>${esc(price)}</p>
+        <p class="parts-note">Справочная цена отдельно от сметы работ. Цена и наличие в вашем регионе могут отличаться.</p>
+      </section>`;
+    }
     resultWrap.innerHTML = html;
     resultWrap.classList.add('visible');
     resultWrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3034,6 +3063,7 @@
         return;
       }
       document.getElementById('adminSticker').hidden = false;
+      document.getElementById('analysisParts').hidden = false;
       const listingForm = document.getElementById('listingForm');
       listingForm.hidden = false;
       listingForm.addEventListener('submit', importListing);
