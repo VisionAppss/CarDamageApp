@@ -16,6 +16,7 @@ import os
 import uuid
 import secrets
 import random
+import re
 import time
 import configparser
 
@@ -158,6 +159,7 @@ class DamageItem(BaseModel):
     description: str
     repair_method: str
     estimated_cost_rub: Optional[CostRange]
+    average_part_price_rub: Optional[int] = None
     repair_options: List[RepairOption] = Field(default_factory=list)
     bbox: Optional[BBox] = None
 
@@ -251,7 +253,11 @@ Allowed values:
 - For dents, provide separate conditional estimates for PDR if the paint is intact and the crease can be removed, and straightening with paint if inspection indicates it is necessary. For corrosion, recommend cleaning and inspection first, followed conditionally by treatment and paint for superficial corrosion or metal repair if there is perforation or loss of strength.
 - For dents and corrosion use only repair_estimates, with null if a price range cannot be justified. These scenarios are alternatives, never add them together.
 
-Costs in RUB: polish 2000-8000, PDR 3000-15000, paint 8000-25000. Estimate repair labor only. For replacement, do not estimate the cost of the part or include it in the labor range. Never guess an OEM code.
+Costs in RUB: polish 2000-8000, PDR 3000-15000, paint 8000-25000. Keep estimated_cost_rub and repair_estimates labor-only. For an identified part that needs replacement,
+return a separate approximate typical market price in average_part_price_rub (one positive integer in RUB).
+This is an indicative estimate, never a confirmed catalog price. Use null if the part, vehicle or typical
+price is uncertain, or if replacement is not recommended. Never guess an OEM code.
+Put all monetary amounts exclusively in the numeric cost fields, never in descriptions or recommendations.
 
 Return this JSON structure:
 {
@@ -267,6 +273,7 @@ Return this JSON structure:
       "description": "in Russian",
       "repair_method": "полировка|PDR|покраска детали|покраска+рихтовка|замена детали",
       "estimated_cost_rub": {"min": number, "max": number} or null,
+      "average_part_price_rub": number or null,
       "repair_estimates": {"pdr": range or null, "straighten_paint": range or null, "treat_paint": range or null, "metal_repair": range or null},
       "bbox": {"x": number, "y": number, "w": number, "h": number} or null
     }
@@ -505,6 +512,11 @@ def normalize_damage(d: dict) -> dict:
         except (KeyError, TypeError, ValueError):
             bbox = None
 
+    part_price = d.get('average_part_price_rub')
+    if (method != 'замена детали' or d.get('location_uncertain') is True
+            or type(part_price) is not int or part_price <= 0):
+        part_price = None
+
     return {
         'type': damage_type,
         'location': location,
@@ -513,6 +525,7 @@ def normalize_damage(d: dict) -> dict:
         'description': d.get('description', ''),
         'repair_method': method,
         'estimated_cost_rub': cost,
+        'average_part_price_rub': part_price,
         'repair_options': options,
         'bbox': bbox,
     }
@@ -523,7 +536,14 @@ def normalize_result(data: dict) -> dict:
     damages = [normalize_damage(d) for d in (data.get('damages') or [])]
 
     summary = data.get('summary') or {}
-    costs = [damage['estimated_cost_rub'] for damage in damages]
+    costs = []
+    for damage in damages:
+        labor = damage['estimated_cost_rub']
+        part = damage['average_part_price_rub']
+        if damage['repair_method'] == 'замена детали':
+            costs.append({key: labor[key] + part for key in ('min', 'max')} if labor and part else None)
+        else:
+            costs.append(labor)
     total = (
         {'min': sum(cost['min'] for cost in costs), 'max': sum(cost['max'] for cost in costs)}
         if costs and all(cost is not None for cost in costs) else None
@@ -541,7 +561,7 @@ def normalize_result(data: dict) -> dict:
             'recommendations': summary.get('recommendations') or [],
             'requires_in_person_inspection': (
                 summary.get('requires_in_person_inspection', True)
-                or any(damage['repair_options'] or not damage['estimated_cost_rub'] for damage in damages)
+                or any(cost is None for cost in costs) or any(damage['repair_options'] for damage in damages)
             ),
         },
         'meta': {
@@ -941,6 +961,29 @@ async def get_profile(user_id: str):
     return dict(row)
 
 
+ESTIMATE_FIELDS = {
+    "estimated_cost_rub", "average_part_price_rub", "total_estimated_cost", "estimated_cost",
+    "cost", "repair_estimates", "part_price_reference", "price_rub",
+}
+MONEY_TEXT = re.compile(
+    r"\d[\d \u00a0\u202f.,]*(?:[–—-]\s*\d[\d \u00a0\u202f.,]*)?"
+    r"(?:тыс\.?\s*)?(?:₽|руб\.?[а-я]*|RUB\b)", re.IGNORECASE,
+)
+
+
+def report_for_customer(value, *, paid):
+    if isinstance(value, dict):
+        return {
+            key: report_for_customer(item, paid=paid)
+            for key, item in value.items() if paid or key not in ESTIMATE_FIELDS
+        }
+    if isinstance(value, list):
+        return [report_for_customer(item, paid=paid) for item in value]
+    if isinstance(value, str):
+        return MONEY_TEXT.sub("сумма в смете", value)
+    return value
+
+
 @app.get("/profile/{user_id}/analyses")
 async def get_analyses(user_id: str, limit: int = 20, x_session_token: Optional[str] = Header(None)):
     """История анализов пользователя."""
@@ -968,6 +1011,9 @@ async def get_analyses(user_id: str, limit: int = 20, x_session_token: Optional[
                 row['result'] = json.loads(row['result'])
             except Exception:
                 pass
+        if isinstance(row.get('result'), dict):
+            paid = row['result'].get('pdf_unlocked') is True
+            row['result'] = report_for_customer(row['result'], paid=paid)
         analyses.append(row)
     return {"analyses": analyses}
 
@@ -1346,7 +1392,7 @@ async def run_analysis(
         "processed_at": datetime.now().isoformat(),
         "filename": filename,
         "inspection_type": inspection_type,
-        "estimate_excludes_parts": True,
+        "estimate_excludes_parts": False,
     }
 
     if full_report and part_request:
@@ -1375,7 +1421,8 @@ async def run_analysis(
                     "UPDATE profiles SET analyses_count = analyses_count + 1 WHERE id = $1", current_user["id"],
                 )
 
-    return JSONResponse({**result, "pdf_unlocked": full_report}, headers={"Cache-Control": "no-store"})
+    visible_result = result if full_report else report_for_customer(result, paid=False)
+    return JSONResponse({**visible_result, "pdf_unlocked": full_report}, headers={"Cache-Control": "no-store"})
 
 
 class AnalysisSaveRequest(BaseModel):
@@ -1509,7 +1556,7 @@ async def access_report(data: ReportAccessRequest):
             )
         pdf_unlocked = True
     return JSONResponse(
-        {**json.loads(row["result"]), "pdf_unlocked": pdf_unlocked},
+        {**report_for_customer(json.loads(row["result"]), paid=pdf_unlocked), "pdf_unlocked": pdf_unlocked},
         headers={"Cache-Control": "no-store"},
     )
 

@@ -1602,8 +1602,6 @@
     }
     histEl.innerHTML = analyses.map(a => {
       const date = new Date(a.created_at).toLocaleString('ru-RU', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' });
-      const total = a.result?.data?.summary?.total_estimated_cost;
-      const cost  = total ? fmtRange(total.min, total.max) : '—';
       // Сохраняем данные в кэш — onclick передаёт только id
       const cacheKey = 'analysis_' + a.id;
       window._analysisCache[cacheKey] = {
@@ -1631,7 +1629,6 @@
           <div class="history-item-meta">
             ${esc(a.photo_name || '')}
             ${dmgCount ? `· <strong>${dmgCount} повр.</strong>` : ''}
-            ${cost !== '—' ? `· ${cost}` : ''}
             ${qualityLabel ? `· фото: ${qualityLabel}` : ''}
           </div>
         </div>
@@ -2089,13 +2086,10 @@
             </div>
             ${d.repair_options?.length ? `<ul class="repair-options">
               ${d.repair_options.map(option => `<li>
-                <strong>${esc(option.method)}</strong> · ${option.cost ? fmtRange(option.cost.min, option.cost.max) : 'Смета после осмотра'}
+                <strong>${esc(option.method)}</strong>
                 <div>${esc(option.condition)}</div>
               </li>`).join('')}
-            </ul>` : `<div class="dmg-cost-row">
-              <div class="dmg-cost-label">${json.estimate_excludes_parts ? 'Стоимость работ' : 'Стоимость ремонта'}</div>
-              <div class="dmg-cost-value">${d.estimated_cost_rub ? fmtRange(d.estimated_cost_rub.min, d.estimated_cost_rub.max) : 'Уточняется после осмотра'}</div>
-            </div>`}
+            </ul>` : ''}
             ${adminAnalysis && d.repair_method === 'замена детали' ? partPriceForm() : ''}
             ${damageCount === 1 && d.description ? `<details class="dmg-details">
               <summary>Подробнее о повреждении</summary>
@@ -2115,9 +2109,13 @@
       <div class="summary-row"><span class="sum-label">Автомобиль на ходу</span><span class="sum-value">${drivableLabel(summary.drivable)}</span></div>
       <div class="summary-row"><span class="sum-label">Очный осмотр</span><span class="sum-value">${summary.requires_in_person_inspection ? 'Рекомендуется' : 'Не требуется'}</span></div>
       <div class="summary-row"><span class="sum-label">Уверенность анализа</span><span class="sum-value">${meta.analysis_confidence != null ? meta.analysis_confidence + "%" : "—"}</span></div>
-      <div class="summary-row total"><span class="sum-label">Ориентир по стоимости</span><span class="sum-total">${summary.total_estimated_cost ? fmtRange(summary.total_estimated_cost.min, summary.total_estimated_cost.max) : "Уточняется после осмотра"}</span></div>
-      ${json.estimate_excludes_parts ? '<p class="parts-note">Ориентир включает работы. Стоимость деталей и материалов в него не входит.</p>' : ''}
     </div>`;
+
+    if (damageCount) {
+      html += adminAnalysis ? repairEstimateHTML(json) : `<div class="card" data-pdf-estimate>
+        Смета с ценами доступна в PDF-отчёте.
+      </div>`;
+    }
 
     // Рекомендации
     if ((summary.recommendations||[]).length) {
@@ -2498,7 +2496,6 @@
         num: i + 1,
         name: damageLabel(d.type),
         loc: d.location || '',
-        cost: d.estimated_cost_rub,
         conf: d.confidence_score != null ? d.confidence_score : null,
       }));
 
@@ -2510,15 +2507,13 @@
       });
 
       let legendItems = '';
-      allZoneData.forEach(({ num, name, loc, cost, conf }) => {
-        const costStr = cost ? fmtRange(cost.min, cost.max) : '';
+      allZoneData.forEach(({ num, name, loc, conf }) => {
         const confStr = conf != null ? `точность ${conf}%` : '';
         legendItems += `<div class="dmg-photo-legend-item">
           <div class="dmg-photo-legend-idx">${num}</div>
           <div style="flex:1">
             <div class="dmg-photo-legend-name">${esc(name)}${loc ? ' · ' + esc(loc) : ''}</div>
-            ${(costStr || confStr) ? `<div class="dmg-photo-legend-meta">
-              ${costStr ? `<span class="dmg-photo-legend-cost">${esc(costStr)}</span>` : ''}
+            ${confStr ? `<div class="dmg-photo-legend-meta">
               ${confStr ? `<span class="dmg-photo-legend-acc">${esc(confStr)}</span>` : ''}
             </div>` : ''}
           </div>
@@ -3113,6 +3108,31 @@
     });
   });
 
+  function repairEstimateHTML(report) {
+    const data = report.data || report;
+    const range = cost => cost ? fmtRange(cost.min, cost.max) : 'Уточняется после осмотра';
+    const legacy = report.estimate_excludes_parts !== false;
+    const rows = (data.damages || []).map((damage, index) => `
+      <div class="damage-card">
+        <strong>${index + 1}. ${esc(damage.location)}</strong>
+        ${damage.repair_options?.length
+          ? `<ul class="repair-options">${damage.repair_options.map(option =>
+            `<li>${esc(option.method)} · ${range(option.cost)}</li>`).join('')}</ul>`
+          : `<div>Работы · ${range(damage.estimated_cost_rub)}</div>`}
+        ${!legacy && damage.repair_method === 'замена детали' ? `<div>Средняя цена детали по оценке модели ·
+          ${damage.average_part_price_rub ? fmt(damage.average_part_price_rub) : 'Уточняется после осмотра'}</div>` : ''}
+      </div>`).join('');
+    return `<section class="summary-card">
+      <h2>Смета ремонта</h2>
+      ${rows}
+      <div class="summary-row total"><span class="sum-label">Ориентир по стоимости</span>
+        <span class="sum-total">${range(data.summary?.total_estimated_cost)}</span></div>
+      <p class="parts-note">${legacy
+        ? 'В этом отчёте рассчитана стоимость работ.'
+        : 'В итог входят работы и оценочные цены деталей, если требуется замена. Отдельно расходные материалы не рассчитаны. Цена зависит от региона и комплектации.'}</p>
+    </section>`;
+  }
+
   async function downloadPDF() {
     if (!canDownloadPDF(lastAnalysisResult)) {
       showPaywall();
@@ -3157,6 +3177,8 @@
           // Вставляем блок с фото и типом осмотра в начало resultWrap
           const rw = doc.getElementById('resultWrap');
           if (!rw) return;
+          const estimate = rw.querySelector('[data-pdf-estimate]');
+          if (estimate) estimate.outerHTML = repairEstimateHTML(lastAnalysisResult);
 
           const header = doc.createElement('div');
           header.style.cssText = `
