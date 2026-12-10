@@ -2587,6 +2587,39 @@
   }
 
   const bodyPartImages = [
+    ['tailgate', 'Дверь багажника', /двер\p{L}*\s+(?:багажник\p{L}*|задка)|пят\p{L}*\s+двер\p{L}*|крышк\p{L}*\s+багажник\p{L}*\s*\(задн\p{L}*\s+двер\p{L}*/iu],
+    ['arch-trim', 'Накладка колёсной арки', /(?:накладк|расширител|молдинг)\p{L}*\s+(?:кол[её]сн\p{L}*\s+)?арк\p{L}*/iu],
+    ['bumper-beam', 'Усилитель бампера', /(?:усилител|балк)\p{L}*\s+(?:(?:передн|задн)\p{L}*\s+)?бампер\p{L}*/iu],
+    ['bumper-absorber', 'Абсорбер бампера', /(?:абсорбер|энергопоглотител)\p{L}*(?:\s+(?:(?:передн|задн)\p{L}*\s+)?бампер\p{L}*)?/iu],
+    ['bumper-bracket', 'Крепление бампера', /(?:креплен|кронштейн|направляющ)\p{L}*\s+(?:(?:передн|задн)\p{L}*\s+)?бампер\p{L}*/iu],
+    ['parking-sensor', 'Датчик парковки', /(?:датчик\p{L}*\s+(?:парковк|парктроник)\p{L}*|парктроник\p{L}*)/iu],
+    ['fog-light', 'Противотуманная фара', /противотуман\p{L}*(?:\s+фар\p{L}*)?|(?:^|[^\p{L}])ПТФ(?!\p{L})/iu],
+    ['bumper-grille', 'Нижняя решётка бампера', /(?:(?:нижн|декоративн)\p{L}*\s+)?реш[её]тк\p{L}*\s+(?:(?:передн|задн)\p{L}*\s+)?бампер\p{L}*|нижн\p{L}*\s+реш[её]тк\p{L}*/iu],
+    ['door-handle', 'Наружная ручка двери', /ручк\p{L}*\s+(?:(?:передн|задн|лев|прав)\p{L}*\s+){0,3}двер\p{L}*|дверн\p{L}*\s+ручк\p{L}*/iu],
+    ['door-glass', 'Боковое стекло двери', /стекл\p{L}*\s+(?:(?:передн|задн|лев|прав)\p{L}*\s+){0,3}двер\p{L}*|боков\p{L}*\s+стекл\p{L}*/iu],
+    ['quarter-glass', 'Стекло боковины', /форточк\p{L}*|стекл\p{L}*\s+боковин\p{L}*|треугольн\p{L}*\s+(?:боков\p{L}*\s+)?стекл\p{L}*/iu],
+    ['c-pillar', 'Задняя стойка кузова', /задн\p{L}*\s+стойк\p{L}*(?:\s+кузов\p{L}*)?/iu],
+    ['floor-pan', 'Днище кузова', /днищ\p{L}*|панел\p{L}*\s+пол\p{L}*/iu],
+    ['wheel-rim', 'Колёсный диск', /кол[её]сн\p{L}*\s+диск\p{L}*|диск\p{L}*\s+кол[её]с\p{L}*|лит\p{L}*\s+диск\p{L}*/iu],
+    ['tire', 'Шина', /(?:^|[^\p{L}])(?:шин|покрышк)\p{L}*/iu],
+    ['wiper', 'Стеклоочиститель', /стеклоочистител\p{L}*|дворник\p{L}*/iu],
+    ['radiator', 'Радиатор', /радиатор\p{L}*(?!\p{L})/iu],
+    ['muffler', 'Глушитель', /глушител\p{L}*/iu],
+    ['strut', 'Амортизаторная стойка', /амортизатор\p{L}*|стойк\p{L}*\s+подвеск\p{L}*/iu],
+    ['control-arm', 'Рычаг подвески', /рычаг\p{L}*\s+подвеск\p{L}*/iu],
+    ['brake', 'Тормозной диск и суппорт', /тормозн\p{L}*\s+диск\p{L}*|суппорт\p{L}*/iu],
+    ['battery', 'Аккумулятор', /аккумулятор\p{L}*|(?:^|[^\p{L}])АКБ(?!\p{L})/iu],
+    ['engine', 'Двигатель', /двигател\p{L}*/iu],
+    ['gearbox', 'Коробка передач', /коробк\p{L}*\s+передач\p{L}*|(?:^|[^\p{L}])(?:АКПП|МКПП|КПП)(?!\p{L})/iu],
+    ['seat', 'Сиденье', /сиден\p{L}*/iu],
+    ['dashboard', 'Панель приборов', /панел\p{L}*\s+прибор\p{L}*|торпед\p{L}*/iu],
+    ['steering-wheel', 'Рулевое колесо', /рулев\p{L}*\s+кол[её]с\p{L}*|(?:^|[^\p{L}])рул(?:ь|я|ю|[её]м)(?!\p{L})/iu],
+    ['splash-shield', 'Защита двигателя', /защит\p{L}*\s+(?:двигател|картер)\p{L}*/iu],
+    ['third-brake-light', 'Дополнительный стоп-сигнал', /(?:дополнительн\p{L}*|трет\p{L}*)\s+стоп[-\s]?сигнал\p{L}*/iu],
+    ['plate-light', 'Подсветка номера', /подсветк\p{L}*\s+(?:(?:задн|номерн)\p{L}*\s+)?(?:номер|знак)\p{L}*/iu],
+    ['side-indicator', 'Повторитель поворота', /повторител\p{L}*\s+поворот\p{L}*|боков\p{L}*\s+поворотник\p{L}*/iu],
+    ['spoiler', 'Спойлер', /спойлер\p{L}*/iu],
+    ['wheel-arch-lower', 'Зона колёсной арки', /кол[её]сн\p{L}*\s+арк\p{L}*|арк\p{L}*\s+кол[её]с\p{L}*/iu],
     ['front-bumper', 'Передний бампер', /передн\S*\s+бампер|бампер\S*\s+спереди/i],
     ['hood', 'Капот', /капот/i],
     ['headlight', 'Фара', /(?:^|[^\p{L}])фар(?:а|у|ы|е|ой|ами|ам|ах)?(?!\p{L})/iu],
@@ -2600,7 +2633,7 @@
     ['windshield', 'Лобовое стекло', /лобов\p{L}*\s+ст[её]кл/iu],
     ['roof', 'Крыша', /крыш(?:а|и|у|е|ей)(?!\p{L})/iu],
     ['rear-window', 'Заднее стекло', /задн\p{L}*\s+ст[её]кл/iu],
-    ['grille', 'Решётка радиатора', /реш[её]тк\p{L}*\s+радиатор/iu],
+    ['grille', 'Решётка радиатора', /реш[её]тк\p{L}*\s+радиатор\p{L}*/iu],
     ['wheel-arch-lower', 'Нижняя часть кузова у колёсной арки', /нижн\p{L}*\s+част\p{L}*\s+кузов\p{L}*.*(?:ар[кч]|колес|колёс)/iu],
     ['wheel-arch-liner', 'Подкрылок', /подкрыл|локер/iu],
     ['b-pillar', 'Средняя стойка кузова', /(?:средн|центральн)\p{L}*\s+стойк/iu],
@@ -2610,9 +2643,21 @@
   ];
 
   function renderPartImage(location) {
-    const matches = bodyPartImages.filter(part => part[2].test(location || ''));
-    if (matches.length !== 1) return '';
-    let [file, title] = matches[0];
+    const label = location || '';
+    const primary = label.split('(')[0].trim();
+    const hits = bodyPartImages.flatMap(([file, title, pattern]) => {
+      // A parenthetical synonym may identify a hatch, otherwise use the main location.
+      const match = (file === 'tailgate' ? label : primary).match(pattern);
+      return match ? [{ file, title, start: match.index, end: match.index + match[0].length }] : [];
+    });
+    const matches = hits.filter(hit => !hits.some(other =>
+      other.start <= hit.start && other.end >= hit.end &&
+      other.end - other.start > hit.end - hit.start));
+    const unique = [...new Map(matches.map(hit => [hit.file, hit])).values()];
+    return unique.slice(0, 3).map(({ file, title }) => partFigure(file, title, primary)).join('');
+  }
+
+  function partFigure(file, title, location) {
     if (file === 'door') {
       const sides = [
         ['left', 'левая', /(?:^|[^\p{L}])(?:лев\p{L}*|слева)(?!\p{L})/iu],
