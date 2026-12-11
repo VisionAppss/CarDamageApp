@@ -149,6 +149,8 @@ class RepairOption(BaseModel):
     method: str
     condition: str
     cost: Optional[CostRange]
+    operations: List[str] = Field(default_factory=list)
+    needs_part: bool = False
 
 
 class DamageItem(BaseModel):
@@ -159,7 +161,7 @@ class DamageItem(BaseModel):
     description: str
     repair_method: str
     estimated_cost_rub: Optional[CostRange]
-    average_part_price_rub: Optional[int] = None
+    service_questions: List[str] = Field(default_factory=list)
     repair_options: List[RepairOption] = Field(default_factory=list)
     bbox: Optional[BBox] = None
 
@@ -253,10 +255,9 @@ Allowed values:
 - For dents, provide separate conditional estimates for PDR if the paint is intact and the crease can be removed, and straightening with paint if inspection indicates it is necessary. For corrosion, recommend cleaning and inspection first, followed conditionally by treatment and paint for superficial corrosion or metal repair if there is perforation or loss of strength.
 - For dents and corrosion use only repair_estimates, with null if a price range cannot be justified. These scenarios are alternatives, never add them together.
 
-Costs in RUB: polish 2000-8000, PDR 3000-15000, paint 8000-25000. Keep estimated_cost_rub and repair_estimates labor-only. For an identified part that needs replacement,
-return a separate approximate typical market price in average_part_price_rub (one positive integer in RUB).
-This is an indicative estimate, never a confirmed catalog price. Use null if the part, vehicle or typical
-price is uncertain, or if replacement is not recommended. Never guess an OEM code.
+Costs in RUB: polish 2000-8000, PDR 3000-15000, paint 8000-25000. Keep all estimates labor-only, even when the price of a replacement part is unknown.
+For visible bumper damage where repair versus replacement is a plausible decision, use repair_estimates.bumper_restore and bumper_replace_paint for separate labor-only ranges. Use null per scenario if unsupported. For each, include only the operations actually priced in repair_operations (same keys; short Russian strings). For restoration, consider removal and refitting, plastic repair and paint as applicable. For replacement, consider removing the old bumper, installing the new one and painting it. Do not invent regional rates or transfer the price of one scenario to another.
+Never guess an OEM code or a supplier price.
 Put all monetary amounts exclusively in the numeric cost fields, never in descriptions or recommendations.
 
 Return this JSON structure:
@@ -273,8 +274,9 @@ Return this JSON structure:
       "description": "in Russian",
       "repair_method": "полировка|PDR|покраска детали|покраска+рихтовка|замена детали",
       "estimated_cost_rub": {"min": number, "max": number} or null,
-      "average_part_price_rub": number or null,
-      "repair_estimates": {"pdr": range or null, "straighten_paint": range or null, "treat_paint": range or null, "metal_repair": range or null},
+      "repair_estimates": {"pdr": range or null, "straighten_paint": range or null, "treat_paint": range or null, "metal_repair": range or null, "bumper_restore": range or null, "bumper_replace_paint": range or null},
+      "repair_operations": {"bumper_restore": ["in Russian"], "bumper_replace_paint": ["in Russian"]},
+      "service_questions": ["up to two short actionable questions in Russian about what the shop should verify"],
       "bbox": {"x": number, "y": number, "w": number, "h": number} or null
     }
   ],
@@ -446,6 +448,23 @@ REPAIR_SCENARIOS = {
 }
 
 
+BUMPER_SCENARIOS = (
+    ("bumper_restore", "Восстановление бампера", "Если пластик можно восстановить и крепления сохраняют прочность."),
+    ("bumper_replace_paint", "Замена с окраской", "Если пластик или крепления нельзя надёжно восстановить."),
+)
+
+
+def range_envelope(ranges):
+    known = [cost for cost in ranges if cost is not None]
+    return {"min": min(cost["min"] for cost in known), "max": max(cost["max"] for cost in known)} if known else None
+
+
+def sum_labor_ranges(ranges):
+    if ranges and all(cost is not None for cost in ranges):
+        return {key: sum(cost[key] for cost in ranges) for key in ("min", "max")}
+    return None
+
+
 def normalize_cost(value):
     if not isinstance(value, dict):
         return None
@@ -481,23 +500,45 @@ def normalize_damage(d: dict) -> dict:
     method = d.get('repair_method') or 'Уточняется после осмотра'
     method = method_map.get(method.lower(), method)
 
+    estimates = d.get('repair_estimates')
+    estimates = estimates if isinstance(estimates, dict) else {}
+    operations = d.get('repair_operations')
+    operations = operations if isinstance(operations, dict) else {}
+    bumper = (
+        re.search(r"(?<!\w)бампер\w*", location, re.I)
+        and (damage_type in {'crack', 'deformation'} or method == 'замена детали'
+             or any(key in estimates and estimates[key] is not None for key, *_ in BUMPER_SCENARIOS))
+    )
+    scenarios = BUMPER_SCENARIOS if bumper else REPAIR_SCENARIOS.get(damage_type, ())
     options = []
-    if damage_type in REPAIR_SCENARIOS:
-        estimates = d.get('repair_estimates')
-        if not isinstance(estimates, dict):
-            estimates = {}
-        options = [
-            {"method": label, "condition": condition, "cost": normalize_cost(estimates.get(key))}
-            for key, label, condition in REPAIR_SCENARIOS[damage_type]
+    for key, label, condition in scenarios:
+        steps = operations.get(key)
+        options.append({
+            "method": label,
+            "condition": condition,
+            "cost": normalize_cost(estimates.get(key)),
+            "operations": [step.strip()[:120] for step in steps[:6] if isinstance(step, str) and step.strip()]
+            if isinstance(steps, list) else [],
+            "needs_part": key == 'bumper_replace_paint',
+        })
+    questions = d.get('service_questions')
+    questions = [question.strip()[:180] for question in questions[:2] if isinstance(question, str) and question.strip()] if isinstance(questions, list) else []
+    if bumper:
+        questions = [
+            "Какие крепления повреждены и можно ли надёжно их восстановить?",
+            "Можно ли восстановить пластик в этой зоне и какой способ ремонта вы предлагаете?",
+            "Включены ли в смету снятие, установка и окраска? Что оплачивается отдельно?",
         ]
+        if options[1]["cost"] is None and method == 'замена детали':
+            # A generic labor range does not establish that painting was included.
+            cost = range_envelope([cost, *(option["cost"] for option in options)])
+        else:
+            cost = range_envelope([option["cost"] for option in options]) or cost
+        method = 'Выбор между восстановлением и заменой после осмотра'
+    elif options:
         method = ('Сначала зачистка и осмотр' if damage_type == "corrosion"
                   else 'Способ ремонта уточняется на осмотре')
-        scenario_costs = [option["cost"] for option in options]
-        cost = (
-            {"min": min(value["min"] for value in scenario_costs),
-             "max": max(value["max"] for value in scenario_costs)}
-            if all(value is not None for value in scenario_costs) else None
-        )
+        cost = range_envelope([option["cost"] for option in options]) or cost
 
     raw_bbox = d.get('bbox')
     bbox = None
@@ -512,11 +553,6 @@ def normalize_damage(d: dict) -> dict:
         except (KeyError, TypeError, ValueError):
             bbox = None
 
-    part_price = d.get('average_part_price_rub')
-    if (method != 'замена детали' or d.get('location_uncertain') is True
-            or type(part_price) is not int or part_price <= 0):
-        part_price = None
-
     return {
         'type': damage_type,
         'location': location,
@@ -525,7 +561,7 @@ def normalize_damage(d: dict) -> dict:
         'description': d.get('description', ''),
         'repair_method': method,
         'estimated_cost_rub': cost,
-        'average_part_price_rub': part_price,
+        'service_questions': questions,
         'repair_options': options,
         'bbox': bbox,
     }
@@ -536,18 +572,8 @@ def normalize_result(data: dict) -> dict:
     damages = [normalize_damage(d) for d in (data.get('damages') or [])]
 
     summary = data.get('summary') or {}
-    costs = []
-    for damage in damages:
-        labor = damage['estimated_cost_rub']
-        part = damage['average_part_price_rub']
-        if damage['repair_method'] == 'замена детали':
-            costs.append({key: labor[key] + part for key in ('min', 'max')} if labor and part else None)
-        else:
-            costs.append(labor)
-    total = (
-        {'min': sum(cost['min'] for cost in costs), 'max': sum(cost['max'] for cost in costs)}
-        if costs and all(cost is not None for cost in costs) else None
-    )
+    costs = [damage['estimated_cost_rub'] for damage in damages]
+    total = sum_labor_ranges(costs)
 
     meta = data.get('meta') or {}
 
@@ -963,7 +989,8 @@ async def get_profile(user_id: str):
 
 ESTIMATE_FIELDS = {
     "estimated_cost_rub", "average_part_price_rub", "total_estimated_cost", "estimated_cost",
-    "cost", "repair_estimates", "part_price_reference", "price_rub",
+    "cost", "repair_estimates", "repair_options", "repair_method", "service_questions",
+    "description", "recommendations", "part_price_reference", "price_rub",
 }
 MONEY_TEXT = re.compile(
     r"\d[\d \u00a0\u202f.,]*(?:[–—-]\s*\d[\d \u00a0\u202f.,]*)?"
@@ -971,17 +998,37 @@ MONEY_TEXT = re.compile(
 )
 
 
-def report_for_customer(value, *, paid):
+def redact_report(value, *, paid):
     if isinstance(value, dict):
         return {
-            key: report_for_customer(item, paid=paid)
+            key: redact_report(item, paid=paid)
             for key, item in value.items() if paid or key not in ESTIMATE_FIELDS
         }
     if isinstance(value, list):
-        return [report_for_customer(item, paid=paid) for item in value]
+        return [redact_report(item, paid=paid) for item in value]
     if isinstance(value, str):
         return MONEY_TEXT.sub("сумма в смете", value)
     return value
+
+
+def report_offer(report):
+    data = report.get("data") or report
+    damages = data.get("damages") or []
+    labor = [normalize_cost(damage.get("estimated_cost_rub")) for damage in damages]
+    meta = data.get("meta") or {}
+    confidence = meta.get("analysis_confidence")
+    return {
+        "labor_preview": sum_labor_ranges(labor),
+        "offer_repair_report": any(labor),
+        "retry_with_more_photos": not damages and (
+            meta.get("photo_quality") != "good"
+            or not isinstance(confidence, (int, float)) or confidence < 60
+        ),
+    }
+
+
+def report_for_customer(report, *, paid):
+    return {**redact_report(report, paid=paid), **report_offer(report)}
 
 
 @app.get("/profile/{user_id}/analyses")
@@ -1392,7 +1439,7 @@ async def run_analysis(
         "processed_at": datetime.now().isoformat(),
         "filename": filename,
         "inspection_type": inspection_type,
-        "estimate_excludes_parts": False,
+        "estimate_excludes_parts": True,
     }
 
     if full_report and part_request:
@@ -1475,11 +1522,13 @@ async def create_payment(data: PaymentCreateRequest, request: Request):
     metadata = {"user_id": data.user_id or "", "type": ptype}
     if data.report_id:
         async with app.state.pool.acquire() as conn:
-            report = await conn.fetchrow("SELECT paid_at FROM analysis_reports WHERE id = $1 AND NOT is_admin", data.report_id)
+            report = await conn.fetchrow("SELECT paid_at, result FROM analysis_reports WHERE id = $1 AND NOT is_admin", data.report_id)
         if report is None:
             raise HTTPException(status_code=404, detail="Отчёт не найден")
         if report["paid_at"]:
             raise HTTPException(status_code=409, detail="Отчёт уже оплачен")
+        if not report_offer(json.loads(report["result"]))["offer_repair_report"]:
+            raise HTTPException(status_code=409, detail="Для этого анализа пока нет сметы работ.")
         metadata.update(type="report", report_id=str(data.report_id), user_id="")
 
     idempotency_key = str(uuid.uuid4())

@@ -2061,6 +2061,8 @@
     }
 
     const damageCount = json.damage_count ?? damages.length;
+    const offerReport = adminAnalysis || canDownloadPDF(json) || json.offer_repair_report === true;
+    const reportButton = canDownloadPDF(json) ? 'Скачать PDF-отчёт' : 'Посмотреть варианты ремонта и смету';
     html += `<div class="section-head">
       <span class="section-head-label">Повреждения</span>
       <div class="count-badge">${damageCount}</div>
@@ -2079,19 +2081,13 @@
             </div>
             <div class="dmg-location">${esc(d.location)}</div>
             ${renderPartImage(d.location)}
-            ${damageCount > 1 && d.description ? `<div class="dmg-description">${esc(d.description)}</div>` : ''}
+            ${adminAnalysis && damageCount > 1 && d.description ? `<div class="dmg-description">${esc(d.description)}</div>` : ''}
             <div class="dmg-tags">
               ${d.size_label ? `<div class="tag">Размер: ${esc(d.size_label)}</div>` : ''}
-              <div class="tag">${esc(d.repair_method)}</div>
+              ${adminAnalysis && d.repair_method ? `<div class="tag">${esc(d.repair_method)}</div>` : ''}
             </div>
-            ${d.repair_options?.length ? `<ul class="repair-options">
-              ${d.repair_options.map(option => `<li>
-                <strong>${esc(option.method)}</strong>
-                <div>${esc(option.condition)}</div>
-              </li>`).join('')}
-            </ul>` : ''}
-            ${adminAnalysis && d.repair_method === 'замена детали' ? partPriceForm() : ''}
-            ${damageCount === 1 && d.description ? `<details class="dmg-details">
+            ${adminAnalysis && (d.repair_method === 'замена детали' || d.repair_options?.some(option => option.needs_part)) ? partPriceForm() : ''}
+            ${adminAnalysis && damageCount === 1 && d.description ? `<details class="dmg-details">
               <summary>Подробнее о повреждении</summary>
               <div class="dmg-description">${esc(d.description)}</div>
             </details>` : ''}
@@ -2113,12 +2109,23 @@
 
     if (damageCount) {
       html += adminAnalysis ? repairEstimateHTML(json) : `<div class="card" data-pdf-estimate>
-        Смета с ценами доступна в PDF-отчёте.
+        <div class="summary-row total"><span class="sum-label">Предварительная оценка работ</span>
+          <span class="sum-total">${json.labor_preview ? fmtRange(json.labor_preview.min, json.labor_preview.max) : 'Уточняется после осмотра'}</span></div>
+        <p class="parts-note">По вариантам, для которых удалось оценить работы. Без запчастей и материалов. Цена зависит от региона и сервиса.</p>
+        ${offerReport ? '<p>В PDF — варианты ремонта, стоимость работ и вопросы к сервису.</p>' : ''}
+      </div>`;
+    }
+    if (!adminAnalysis && !damageCount && json.retry_with_more_photos) {
+      const angles = meta.missing_angles?.length ? meta.missing_angles.join(', ') : 'общий план нужной зоны и крупный план под другим углом';
+      html += `<div class="card">
+        <strong>По этим фото сложно уверенно оценить состояние кузова</strong>
+        <p>Добавьте ракурсы: ${esc(angles)}. Повторный анализ бесплатный.</p>
+        <button class="btn-primary" type="button" onclick="retryWithMorePhotos()">Добавить фото</button>
       </div>`;
     }
 
     // Рекомендации
-    if ((summary.recommendations||[]).length) {
+    if (adminAnalysis && (summary.recommendations||[]).length) {
       html += `<div class="rec-card">
         <div class="section-head-label" style="margin-bottom:12px">Рекомендации</div>
         <ul class="rec-list">
@@ -2147,7 +2154,7 @@
 
     // Actions
     html += `<div class="action-row">
-      <button class="btn-primary" onclick="downloadPDF()">${canDownloadPDF(json) ? 'Скачать PDF-отчёт' : 'Скачать PDF — 100 ₽'}</button>
+      ${offerReport ? `<button class="btn-primary" onclick="downloadPDF()">${reportButton}</button>` : ''}
       <button class="btn-outline" onclick="resetForm()">Новый анализ</button>
     </div>`;
 
@@ -2165,9 +2172,9 @@
     resultWrap.classList.add('visible');
     resultWrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
     const printButton = document.getElementById('printBtn');
-    printButton.textContent = canDownloadPDF(json) ? 'Скачать PDF' : 'Скачать PDF — 100 ₽';
+    printButton.textContent = reportButton;
     printButton.disabled = false;
-    printButton.style.display = '';
+    printButton.style.display = offerReport ? '' : 'none';
 
     const services = document.getElementById('servicesWrap');
     if (services.hidden) {
@@ -3156,31 +3163,42 @@
   function repairEstimateHTML(report) {
     const data = report.data || report;
     const range = cost => cost ? fmtRange(cost.min, cost.max) : 'Уточняется после осмотра';
-    const legacy = report.estimate_excludes_parts !== false;
     const rows = (data.damages || []).map((damage, index) => `
       <div class="damage-card">
         <strong>${index + 1}. ${esc(damage.location)}</strong>
+        ${damage.description ? `<p>${esc(damage.description)}</p>` : ''}
+        ${damage.repair_method ? `<p>${esc(damage.repair_method)}</p>` : ''}
         ${damage.repair_options?.length
-          ? `<ul class="repair-options">${damage.repair_options.map(option =>
-            `<li>${esc(option.method)} · ${range(option.cost)}</li>`).join('')}</ul>`
+          ? `<ul class="repair-options">${damage.repair_options.map(option => `<li>
+              <strong>${esc(option.method)}</strong> · работы: ${range(option.cost)}
+              <div>${esc(option.condition)}</div>
+              ${option.cost && option.operations?.length ? `<div>Учтено: ${esc(option.operations.join(', '))}</div>` : ''}
+              ${option.needs_part ? '<div>Новая деталь · требует подбора</div>' : ''}
+            </li>`).join('')}</ul>`
           : `<div>Работы · ${range(damage.estimated_cost_rub)}</div>`}
-        ${!legacy && damage.repair_method === 'замена детали' ? `<div>Средняя цена детали по оценке модели ·
-          ${damage.average_part_price_rub ? fmt(damage.average_part_price_rub) : 'Уточняется после осмотра'}</div>` : ''}
+        ${damage.repair_options?.length && damage.estimated_cost_rub && !damage.repair_options.some(option => option.cost)
+          ? `<div>Общий ориентир работ · ${range(damage.estimated_cost_rub)}</div>` : ''}
+        ${damage.repair_method === 'замена детали' ? '<div>Новая деталь · требует подбора</div>' : ''}
+        ${damage.service_questions?.length ? `<strong>Что уточнить в сервисе</strong>
+          <ul>${damage.service_questions.map(question => `<li>${esc(question)}</li>`).join('')}</ul>` : ''}
       </div>`).join('');
+    const recommendations = data.summary?.recommendations || [];
     return `<section class="summary-card">
-      <h2>Смета ремонта</h2>
+      <h2>Варианты ремонта и смета</h2>
       ${rows}
-      <div class="summary-row total"><span class="sum-label">Ориентир по стоимости</span>
-        <span class="sum-total">${range(data.summary?.total_estimated_cost)}</span></div>
-      <p class="parts-note">${legacy
-        ? 'В этом отчёте рассчитана стоимость работ.'
-        : 'В итог входят работы и оценочные цены деталей, если требуется замена. Отдельно расходные материалы не рассчитаны. Цена зависит от региона и комплектации.'}</p>
+      <div class="summary-row total"><span class="sum-label">Общий ориентир работ</span>
+        <span class="sum-total">${range(report.labor_preview || (report.estimate_excludes_parts ? data.summary?.total_estimated_cost : null))}</span></div>
+      <p class="parts-note">Без запчастей и материалов. Региональные тарифы не подтверждены. Сценарии для одной детали альтернативны.</p>
+      ${!adminAnalysis && report.part_price_reference?.quote ? `<p><strong>Подтверждённая позиция прайса</strong><br>
+        OEM ${esc(report.part_price_reference.oem)} · ${esc(formatPartQuote(report.part_price_reference.quote))}</p>` : ''}
+      ${!adminAnalysis && recommendations.length ? `<h3>Рекомендации</h3>
+        <ul>${recommendations.map(item => `<li>${esc(item)}</li>`).join('')}</ul>` : ''}
     </section>`;
   }
 
   async function downloadPDF() {
     if (!canDownloadPDF(lastAnalysisResult)) {
-      showPaywall();
+      if (lastAnalysisResult?.offer_repair_report) showPaywall();
       return;
     }
 
@@ -3305,6 +3323,11 @@
       if (btn) { btn.textContent = originalText; btn.disabled = false; }
       if (headerBtn) { headerBtn.textContent = 'Скачать PDF'; headerBtn.disabled = false; }
     }
+  }
+
+  function retryWithMorePhotos() {
+    uploadZone.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    fileInput.click();
   }
 
   function resetForm() {
