@@ -63,8 +63,8 @@
     ]
   }
   </script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/gh/repalash/gilroy-free-webfont@fonts/Gilroy-Extrabold.css" rel="stylesheet">
@@ -769,8 +769,6 @@
       position: static;
       width: 100%;
       height: auto;
-      max-height: 520px;
-      object-fit: contain;
       display: block;
       background: #000;
     }
@@ -1377,7 +1375,7 @@
   <div class="paywall" id="paywall">
     <div class="paywall-title" id="paywallTitle">Скачать отчёт в PDF</div>
     <div class="paywall-sub" id="paywallSub">
-      Скачайте PDF-версию отчёта с повреждениями, сметой и рекомендациями.
+      Варианты ремонта по деталям, доступные ориентиры по стоимости работ и вопросы к сервису.
     </div>
     <div class="paywall-price"><span id="paywallPriceVal">100</span> <span>₽</span></div>
     <div class="paywall-per" id="paywallPer">разовый платёж · PDF одного отчёта</div>
@@ -1447,8 +1445,13 @@
   let currentUser    = null;
   let currentProfile = null;
   let lastAnalysisResult      = null;
+  let analysisPhoto = '';
+
+  function setAnalysisPhoto(src = '') {
+    if (analysisPhoto.startsWith('blob:')) URL.revokeObjectURL(analysisPhoto);
+    analysisPhoto = src;
+  }
   let lastAnalysisInspection  = null;
-  let _analyzeStart  = 0;
 
   // ── Analytics ──────────────────────────────────────────────
   // Отправляет событие в Яндекс Метрику и сохраняет в Supabase
@@ -1659,8 +1662,11 @@
     hideResult();
 
     // Показываем фото если есть
-    if (cached.photoData && cached.photoData.length > 10 && previewWrap) {
+    setAnalysisPhoto();
+    if (previewWrap && /^image\/(jpeg|png|webp)$/.test(cached.photoMime) &&
+        /^[A-Za-z0-9+/]+={0,2}$/.test(cached.photoData)) {
       const src = 'data:' + cached.photoMime + ';base64,' + cached.photoData;
+      setAnalysisPhoto(src);
       const container = document.getElementById('multiPreview');
       if (container) {
         container.innerHTML = '<div class="multi-preview-main"><img src="' + src + '" alt="Фото анализа"></div>';
@@ -1855,7 +1861,6 @@
       return;
     }
 
-    _analyzeStart = Date.now();
     loadingBox.classList.add('visible');
     analyzeBtn.disabled = true;
     const listingButton = document.getElementById('listingImportBtn');
@@ -1873,7 +1878,9 @@
     document.getElementById('paywall').classList.remove('visible');
     lastAnalysisResult = null;
     const fd = new FormData();
-    fd.append('file', currentFiles[mainPhotoIdx || 0]); // главное фото
+    const primaryPhoto = currentFiles[mainPhotoIdx || 0];
+    setAnalysisPhoto();
+    fd.append('file', primaryPhoto);
     // Остальные фото
     currentFiles.forEach((f, i) => { if (i !== (mainPhotoIdx || 0)) fd.append('extra_files', f); });
     fd.append('inspection_type', selectedInspection);
@@ -1914,6 +1921,7 @@
         inspection_type: selectedInspection,
       });
 
+      setAnalysisPhoto(URL.createObjectURL(primaryPhoto));
       lastAnalysisResult     = json;
       lastAnalysisInspection = selectedInspection;
 
@@ -2019,9 +2027,7 @@
     const confidenceColor = vehicle.confidence >= 80 ? '#10b981' : vehicle.confidence >= 50 ? '#f59e0b' : '#ef4444';
     const confidenceLabel = vehicle.confidence >= 80 ? 'Высокая' : vehicle.confidence >= 50 ? 'Средняя' : 'Низкая';
 
-    const elapsed = _analyzeStart ? (Date.now() - _analyzeStart) / 1000 : null;
-    _analyzeStart = 0;
-    let html = buildDiagram(json, elapsed);
+    let html = renderDamagePhoto(damages);
 
     // Vehicle
     const vName = [vehicle.make, vehicle.model, vehicle.year].filter(Boolean).join(' ') || 'Автомобиль не определён';
@@ -2042,7 +2048,7 @@
           <div class="vehicle-meta">Год: ${vehicle.year || '—'}</div>
           <div class="confidence-pill">
             <div class="confidence-dot" style="background:${confidenceColor}"></div>
-            Уверенность: ${confidenceLabel} (${vehicle.confidence}%)
+            Марка и модель: ${vehicle.confidence != null ? confidenceLabel.toLowerCase() + ' уверенность (' + vehicle.confidence + '%)' : 'уверенность не указана'}
           </div>
         </div>
       </div>`;
@@ -2056,13 +2062,13 @@
       const alertClass = isGood ? '' : isPoor ? ' poor' : '';
       html += `<div class="quality-alert${alertClass}">
         <strong>Качество фото: ${label}</strong>
-        ${(!isGood && (meta.missing_angles||[]).length) ? `<div class="quality-hint">Рекомендуем добавить ракурсы: ${esc((meta.missing_angles||[]).join(', '))}</div>` : ''}
+        ${(meta.missing_angles || []).length ? `<div class="quality-hint">Рекомендуем добавить ракурсы: ${esc((meta.missing_angles||[]).join(', '))}</div>` : ''}
       </div>`;
     }
 
     const damageCount = json.damage_count ?? damages.length;
     const offerReport = adminAnalysis || canDownloadPDF(json) || json.offer_repair_report === true;
-    const reportButton = canDownloadPDF(json) ? 'Скачать PDF-отчёт' : 'Посмотреть варианты ремонта и смету';
+    const reportButton = canDownloadPDF(json) ? 'Скачать PDF' : 'Посмотреть варианты ремонта и смету — 100 ₽';
     html += `<div class="section-head">
       <span class="section-head-label">Повреждения</span>
       <div class="count-badge">${damageCount}</div>
@@ -2071,16 +2077,18 @@
     if (!damageCount) {
       html += `<div class="card" style="color:var(--muted);font-size:13px">Повреждений не обнаружено</div>`;
     } else {
-      damages.forEach(d => {
+      damages.forEach((d, index) => {
         const sc = severityColor(d.severity);
         html += `
           <div class="damage-card severity-${d.severity}">
             <div class="dmg-head">
-              <div class="dmg-type">${damageLabel(d.type)}</div>
+              <div class="dmg-type">${index + 1}. ${damageLabel(d.type)}</div>
               <div class="dmg-severity" style="color:${sc};border-color:${sc}">${severityLabel(d.severity)}</div>
             </div>
             <div class="dmg-location">${esc(d.location)}</div>
-            ${renderPartImage(d.location)}
+            ${d.location_uncertain
+              ? '<p class="parts-note">Панель требует уточнения по дополнительным фото</p>'
+              : renderPartImage(d.location)}
             ${adminAnalysis && damageCount > 1 && d.description ? `<div class="dmg-description">${esc(d.description)}</div>` : ''}
             <div class="dmg-tags">
               ${d.size_label ? `<div class="tag">Размер: ${esc(d.size_label)}</div>` : ''}
@@ -2104,23 +2112,22 @@
       <div class="summary-row"><span class="sum-label">Срок ремонта</span><span class="sum-value">${esc(summary.repair_time_days)}</span></div>
       <div class="summary-row"><span class="sum-label">Автомобиль на ходу</span><span class="sum-value">${drivableLabel(summary.drivable)}</span></div>
       <div class="summary-row"><span class="sum-label">Очный осмотр</span><span class="sum-value">${summary.requires_in_person_inspection ? 'Рекомендуется' : 'Не требуется'}</span></div>
-      <div class="summary-row"><span class="sum-label">Уверенность анализа</span><span class="sum-value">${meta.analysis_confidence != null ? meta.analysis_confidence + "%" : "—"}</span></div>
+      <div class="summary-row"><span class="sum-label">Уверенность в распознавании повреждений</span><span class="sum-value">${meta.analysis_confidence != null ? meta.analysis_confidence + "%" : "—"}</span></div>
     </div>`;
 
     if (damageCount) {
       html += adminAnalysis ? repairEstimateHTML(json) : `<div class="card" data-pdf-estimate>
-        <div class="summary-row total"><span class="sum-label">Предварительная оценка работ</span>
+        <div class="summary-row total"><span class="sum-label">${json.labor_preview && json.labor_preview_partial ? 'Ориентир по оценённым работам' : 'Предварительный ориентир по работам'}</span>
           <span class="sum-total">${json.labor_preview ? fmtRange(json.labor_preview.min, json.labor_preview.max) : 'Уточняется после осмотра'}</span></div>
-        <p class="parts-note">По вариантам, для которых удалось оценить работы. Без запчастей и материалов. Цена зависит от региона и сервиса.</p>
-        ${offerReport ? '<p>В PDF — варианты ремонта, стоимость работ и вопросы к сервису.</p>' : ''}
+        ${laborPreviewNotes(json)}
       </div>`;
     }
-    if (!adminAnalysis && !damageCount && json.retry_with_more_photos) {
+    if (!adminAnalysis && json.retry_with_more_photos && !offerReport) {
       const angles = meta.missing_angles?.length ? meta.missing_angles.join(', ') : 'общий план нужной зоны и крупный план под другим углом';
       html += `<div class="card">
         <strong>По этим фото сложно уверенно оценить состояние кузова</strong>
         <p>Добавьте ракурсы: ${esc(angles)}. Повторный анализ бесплатный.</p>
-        <button class="btn-primary" type="button" onclick="retryWithMorePhotos()">Добавить фото</button>
+        <button class="btn-primary" type="button" onclick="retryWithMorePhotos()">${currentFiles.length ? 'Добавить фото' : 'Загрузить фото'}</button>
       </div>`;
     }
 
@@ -2153,6 +2160,11 @@
     </div>`;
 
     // Actions
+    if (offerReport && !canDownloadPDF(json)) {
+      html += `<p class="parts-note" data-pdf-hide>В PDF — варианты ремонта и вопросы для сервиса.${
+        !json.labor_preview || json.labor_preview_partial ? ' Сервис уточнит стоимость работ, для которых пока нет оценки.' : ''
+      }</p>`;
+    }
     html += `<div class="action-row">
       ${offerReport ? `<button class="btn-primary" onclick="downloadPDF()">${reportButton}</button>` : ''}
       <button class="btn-outline" onclick="resetForm()">Новый анализ</button>
@@ -2249,348 +2261,23 @@
     resetServices();
   }
 
-  // ── Damage Diagram ──────────────────────────────────────────────────────
-
-  function buildDiagram(json, elapsedSecs) {
-    return ''; // temporarily disabled
-    const raw     = (json && json.data) ? json.data : json;
-    const damages = (raw && raw.damages) ? raw.damages : [];
-
-    const TYPE_COLOR = {
-      scratch: '#f97316', dent: '#aaaaaa', crack: '#ef4444',
-      deformation: '#ef4444', corrosion: '#dc2626', other: '#f59e0b'
-    };
-
-    // Is this location on the right side?
-    function isRight(loc) {
-      return /\bправ|\bправая|\bправый|\bR\b/i.test(loc || '');
-    }
-
-    // Zone rect [x,y,w,h] in SVG 900×300 coords, car facing LEFT
-    function locZone(loc) {
-      const s = (loc || '').toLowerCase();
-      if (s.includes('передн') && s.includes('бамп')) return [72, 168, 58, 68];
-      if (s.includes('капот'))                         return [132, 92, 166, 80];
-      if (s.includes('лобов') || (s.includes('перед') && s.includes('стекл')))
-                                                       return [305, 64, 70, 78];
-      if (s.includes('перед') && s.includes('крыл'))   return [132, 148, 88, 70];
-      if (s.includes('перед') && s.includes('дверь'))  return [396, 88, 118, 118];
-      if ((s.includes('средн') || s.includes('цент')) && s.includes('дверь'))
-                                                       return [516, 88, 106, 118];
-      if (s.includes('задн') && s.includes('дверь'))   return [516, 88, 106, 118];
-      if (s.includes('крыш') || s.includes('roof'))    return [305, 62, 318, 38];
-      if (s.includes('задн') && s.includes('крыл'))    return [622, 138, 92, 72];
-      if (s.includes('задн') && s.includes('стекл'))   return [624, 64, 76, 80];
-      if (s.includes('багаж') || s.includes('крышк'))  return [622, 138, 92, 68];
-      if (s.includes('задн') && s.includes('бамп'))    return [740, 162, 76, 70];
-      if (s.includes('порог') || s.includes('рокер'))  return [230, 212, 428, 28];
-      if (s.includes('перед') && (s.includes('арк') || s.includes('колес')))
-                                                       return [154, 214, 112, 56];
-      if (s.includes('задн') && (s.includes('арк') || s.includes('колес')))
-                                                       return [608, 214, 112, 56];
-      if (s.includes('зеркал'))                        return [282, 110, 50, 30];
-      return [362, 118, 176, 92];
-    }
-
-    // Marker position (% of container). aboveY=true → label above dot.
-    function locMarker(loc) {
-      const s = (loc || '').toLowerCase();
-      if (s.includes('передн') && s.includes('бамп')) return { x: 9,  y: 57, up: true  };
-      if (s.includes('капот'))                         return { x: 24, y: 37, up: true  };
-      if (s.includes('лобов') || (s.includes('перед') && s.includes('стекл')))
-                                                       return { x: 38, y: 23, up: false };
-      if (s.includes('перед') && s.includes('крыл'))   return { x: 18, y: 56, up: true  };
-      if (s.includes('перед') && s.includes('дверь'))  return { x: 42, y: 33, up: false };
-      if ((s.includes('средн') || s.includes('цент')) && s.includes('дверь'))
-                                                       return { x: 58, y: 28, up: false };
-      if (s.includes('задн') && s.includes('дверь'))   return { x: 63, y: 33, up: false };
-      if (s.includes('крыш'))                          return { x: 50, y: 17, up: false };
-      if (s.includes('задн') && s.includes('крыл'))    return { x: 79, y: 56, up: true  };
-      if (s.includes('задн') && s.includes('стекл'))   return { x: 75, y: 23, up: false };
-      if (s.includes('багаж') || s.includes('крышк'))  return { x: 76, y: 50, up: true  };
-      if (s.includes('задн') && s.includes('бамп'))    return { x: 90, y: 60, up: true  };
-      if (s.includes('порог'))                         return { x: 50, y: 80, up: false };
-      if (s.includes('перед') && s.includes('арк'))    return { x: 22, y: 82, up: false };
-      if (s.includes('задн') && s.includes('арк'))     return { x: 75, y: 82, up: false };
-      if (s.includes('зеркал'))                        return { x: 36, y: 40, up: true  };
-      return { x: 50, y: 50, up: true };
-    }
-
-    // Flip x% for right-side view
-    function flipX(x) { return 100 - x; }
-    // Flip zone x for right-side SVG (mirror: newX = 900 - x - w)
-    function flipZoneX(z) { return [900 - z[0] - z[2], z[1], z[2], z[3]]; }
-
-    // Build SVG highlights + HTML markers for given side ('l' or 'r')
-    function buildSideContent(side) {
-      let svgH = '';
-      const markerData = [];
-
-      damages.forEach(d => {
-        const dSide = isRight(d.location) ? 'r' : 'l';
-        if (dSide !== side) return;
-        const color = TYPE_COLOR[d.type] || '#f59e0b';
-        let z = locZone(d.location);
-        if (side === 'r') z = flipZoneX(z);
-        svgH += `<rect x="${z[0]}" y="${z[1]}" width="${z[2]}" height="${z[3]}" rx="3"
-          fill="${color}" fill-opacity="0.07" stroke="${color}" stroke-width="1.5" stroke-opacity="0.88"/>`;
-        let p = locMarker(d.location);
-        if (side === 'r') p = { ...p, x: flipX(p.x) };
-        markerData.push({ p: { ...p }, color,
-          typeRu: (damageLabel(d.type) || d.type).toUpperCase(),
-          locRu:  (d.location || '').toUpperCase() });
-      });
-
-      // De-overlap: push markers that are too close vertically
-      markerData.sort((a, b) => a.p.y - b.p.y);
-      const MIN_Y = 9; // % gap between dots
-      for (let i = 1; i < markerData.length; i++) {
-        const prev = markerData[i - 1];
-        const curr = markerData[i];
-        if (Math.abs(curr.p.x - prev.p.x) < 25 && curr.p.y - prev.p.y < MIN_Y) {
-          curr.p.y = Math.min(prev.p.y + MIN_Y, 88);
-        }
-      }
-
-      let markers = '';
-      markerData.forEach(({ p, color, typeRu, locRu }) => {
-        const t = `translate(-50%, ${p.up ? 'calc(-100% - 6px)' : '8px'})`;
-        markers += `<div class="dmg-marker" style="left:${p.x}%;top:${p.y}%;transform:${t}">
-          <span class="dmg-marker-dot" style="background:${color}"></span>
-          <span class="dmg-marker-label">${typeRu}&nbsp;·&nbsp;${esc(locRu)}</span>
-        </div>`;
-      });
-      return { svgH, markers };
-    }
-
-    function carSVG(extraPaths, mirror) {
-      const flip = mirror ? 'transform="scale(-1,1) translate(-900,0)"' : '';
-      return `<svg viewBox="0 0 900 300" xmlns="http://www.w3.org/2000/svg">
-        <rect width="900" height="300" fill="#111"/>
-        <ellipse cx="450" cy="272" rx="388" ry="10" fill="rgba(0,0,0,0.55)"/>
-        <g ${flip}>
-          <!-- body -->
-          <path d="M 78,242 L 78,200 Q 78,180 96,172 L 132,162 Q 178,152 210,148
-            L 275,130 Q 295,116 312,102 L 364,76 Q 380,68 400,68
-            L 548,68 Q 566,68 585,78 L 638,106 Q 650,120 656,132
-            L 720,152 Q 752,160 772,172 L 815,185 Q 824,196 824,214 L 824,242 Z"
-            fill="#232323"/>
-          <!-- shine -->
-          <path d="M 200,148 Q 340,136 460,134 Q 580,132 650,140"
-            fill="none" stroke="rgba(255,255,255,0.035)" stroke-width="10"/>
-          <!-- windshield -->
-          <path d="M 315,102 L 366,76 L 400,74 L 400,130 Z" fill="#14141e"/>
-          <!-- front door win -->
-          <rect x="402" y="72" width="112" height="58" fill="#14141e"/>
-          <!-- rear door win -->
-          <path d="M 516,72 L 548,72 L 580,82 L 580,130 L 516,130 Z" fill="#14141e"/>
-          <!-- rear window -->
-          <path d="M 585,80 L 637,107 L 637,130 L 582,130 Z" fill="#14141e"/>
-          <!-- window outlines -->
-          <path d="M 315,102 L 366,76 L 400,74 L 400,130 Z" fill="none" stroke="#2c2c2c" stroke-width="1.2"/>
-          <rect x="402" y="72" width="112" height="58" fill="none" stroke="#2c2c2c" stroke-width="1.2"/>
-          <path d="M 516,72 L 548,72 L 580,82 L 580,130 L 516,130 Z" fill="none" stroke="#2c2c2c" stroke-width="1.2"/>
-          <path d="M 585,80 L 637,107 L 637,130 L 582,130 Z" fill="none" stroke="#2c2c2c" stroke-width="1.2"/>
-          <!-- door dividers -->
-          <line x1="402" y1="74" x2="402" y2="242" stroke="#1b1b1b" stroke-width="2"/>
-          <line x1="516" y1="72" x2="516" y2="242" stroke="#1b1b1b" stroke-width="2"/>
-          <line x1="638" y1="107" x2="638" y2="242" stroke="#1b1b1b" stroke-width="2"/>
-          <!-- crease line -->
-          <path d="M 96,200 Q 300,194 450,192 L 730,194 Q 790,197 822,202"
-            fill="none" stroke="#2a2a2a" stroke-width="1.2"/>
-          <!-- sill -->
-          <line x1="130" y1="222" x2="812" y2="220" stroke="#1c1c1c" stroke-width="1.5"/>
-          <!-- mirror -->
-          <path d="M 300,124 L 283,122 L 280,137 L 306,137 Z" fill="#282828" stroke="#2e2e2e" stroke-width="1"/>
-          <!-- door handles -->
-          <rect x="448" y="178" width="24" height="5" rx="2.5" fill="#303030"/>
-          <rect x="554" y="178" width="24" height="5" rx="2.5" fill="#303030"/>
-          <rect x="664" y="178" width="24" height="5" rx="2.5" fill="#303030"/>
-          <!-- headlight -->
-          <path d="M 78,177 Q 84,168 98,165 L 132,160 L 132,188 L 84,188 Z"
-            fill="#d8d8c8" fill-opacity="0.62"/>
-          <path d="M 78,177 Q 84,168 98,165 L 132,160 L 132,188 L 84,188 Z"
-            fill="none" stroke="#999" stroke-width="1"/>
-          <!-- taillight -->
-          <path d="M 796,167 L 824,180 L 824,215 L 796,215 Z"
-            fill="#cc2222" fill-opacity="0.42" stroke="#992222" stroke-width="1"/>
-          <!-- wheel arch cutouts -->
-          <circle cx="210" cy="242" r="56" fill="#111"/>
-          <circle cx="664" cy="242" r="56" fill="#111"/>
-          <!-- arch lips -->
-          <path d="M 156,237 Q 210,183 264,237" fill="none" stroke="#2a2a2a" stroke-width="2"/>
-          <path d="M 610,237 Q 664,183 718,237" fill="none" stroke="#2a2a2a" stroke-width="2"/>
-          <!-- tires -->
-          <circle cx="210" cy="242" r="52" fill="#181818"/>
-          <circle cx="210" cy="242" r="36" fill="#111"/>
-          <circle cx="664" cy="242" r="52" fill="#181818"/>
-          <circle cx="664" cy="242" r="36" fill="#111"/>
-          <!-- spokes front -->
-          <g stroke="#383838" stroke-width="1.5" transform="translate(210,242)">
-            <line x1="0" y1="-34" x2="0" y2="34"/>
-            <line x1="-34" y1="0" x2="34" y2="0"/>
-            <line x1="-24" y1="-24" x2="24" y2="24"/>
-            <line x1="24" y1="-24" x2="-24" y2="24"/>
-          </g>
-          <circle cx="210" cy="242" r="7" fill="#242424"/>
-          <!-- spokes rear -->
-          <g stroke="#383838" stroke-width="1.5" transform="translate(664,242)">
-            <line x1="0" y1="-34" x2="0" y2="34"/>
-            <line x1="-34" y1="0" x2="34" y2="0"/>
-            <line x1="-24" y1="-24" x2="24" y2="24"/>
-            <line x1="24" y1="-24" x2="-24" y2="24"/>
-          </g>
-          <circle cx="664" cy="242" r="7" fill="#242424"/>
-          <!-- body outline -->
-          <path d="M 78,242 L 78,200 Q 78,180 96,172 L 132,162 Q 178,152 210,148
-            L 275,130 Q 295,116 312,102 L 364,76 Q 380,68 400,68
-            L 548,68 Q 566,68 585,78 L 638,106 Q 650,120 656,132
-            L 720,152 Q 752,160 772,172 L 815,185 Q 824,196 824,214 L 824,242 Z"
-            fill="none" stroke="#353535" stroke-width="1.5"/>
-          <!-- damage highlights -->
-          ${extraPaths}
-        </g>
-        <!-- ground line -->
-        <line x1="40" y1="295" x2="860" y2="295" stroke="rgba(239,68,68,0.22)" stroke-width="1"/>
-      </svg>`;
-    }
-
-    // Determine which views are needed
-    const hasLeft  = damages.some(d => !isRight(d.location));
-    const hasRight = damages.some(d =>  isRight(d.location));
-    const multiView = hasLeft && hasRight;
-
-    const fname = json?.filename || '';
-    const secs  = elapsedSecs != null ? Number(elapsedSecs).toFixed(1) + 'S' : '—';
-
-    const headerHtml = `<div class="dmg-diagram-header">
-      <div>${fname ? 'IMG&nbsp;·&nbsp;' + esc(fname) : 'СХЕМА&nbsp;·&nbsp;ПОВРЕЖДЕНИЯ'}</div>
-      <div class="dmg-analyzed-badge">ANALYZED&nbsp;·&nbsp;${secs}</div>
-    </div>`;
-
-    // ── Photo overlay mode ──────────────────────────────────────────────────
-    const mainImgEl = document.querySelector('.multi-preview-main img');
-    const photoSrc = (mainImgEl && mainImgEl.src && mainImgEl.src.startsWith('data:'))
-      ? mainImgEl.src : null;
-
-    if (photoSrc) {
-      function locZonePhoto(loc) {
-        const s = (loc || '').toLowerCase();
-        const right = /\bправ/.test(s);
-        if (s.includes('передн') && s.includes('бамп')) return { x: 4,  y: 58, w: 28, h: 26 };
-        if (s.includes('капот'))                         return { x: 18, y: 14, w: 46, h: 36 };
-        if (s.includes('лобов') || (s.includes('перед') && s.includes('стекл')))
-                                                         return { x: 40, y: 8,  w: 28, h: 30 };
-        if (s.includes('передн') && s.includes('крыл'))  return right ? { x: 52, y: 36, w: 22, h: 32 } : { x: 6,  y: 40, w: 22, h: 32 };
-        if (s.includes('передн') && s.includes('дверь')) return right ? { x: 54, y: 26, w: 20, h: 40 } : { x: 30, y: 26, w: 20, h: 40 };
-        if ((s.includes('средн') || s.includes('цент')) && s.includes('дверь'))
-                                                         return right ? { x: 64, y: 24, w: 18, h: 42 } : { x: 48, y: 24, w: 18, h: 42 };
-        if (s.includes('задн') && s.includes('дверь'))   return right ? { x: 66, y: 24, w: 18, h: 42 } : { x: 50, y: 26, w: 18, h: 40 };
-        if (s.includes('крыш'))                          return { x: 36, y: 6,  w: 36, h: 22 };
-        if (s.includes('задн') && s.includes('крыл'))    return right ? { x: 74, y: 38, w: 20, h: 30 } : { x: 68, y: 40, w: 20, h: 28 };
-        if (s.includes('задн') && s.includes('стекл'))   return { x: 62, y: 8,  w: 24, h: 28 };
-        if (s.includes('багаж') || s.includes('крышк'))  return { x: 70, y: 28, w: 24, h: 34 };
-        if (s.includes('задн') && s.includes('бамп'))    return { x: 74, y: 56, w: 22, h: 26 };
-        if (s.includes('порог') || s.includes('рокер'))  return { x: 16, y: 66, w: 56, h: 14 };
-        if (s.includes('зеркал'))                        return { x: 36, y: 26, w: 11, h: 14 };
-        return { x: 25, y: 25, w: 50, h: 50 };
-      }
-
-      const allZoneData = damages.map((d, i) => ({
-        zone: (d.bbox && typeof d.bbox.x === 'number')
-          ? { x: d.bbox.x, y: d.bbox.y, w: d.bbox.w, h: d.bbox.h }
-          : locZonePhoto(d.location),
-        num: i + 1,
-        name: damageLabel(d.type),
-        loc: d.location || '',
-        conf: d.confidence_score != null ? d.confidence_score : null,
-      }));
-
-      let zones = '';
-      allZoneData.forEach(({ zone, num }, i) => {
-        zones += `<div class="dmg-zone" style="left:${zone.x}%;top:${zone.y}%;width:${zone.w}%;height:${zone.h}%;animation-delay:${i * 0.12}s">
-          <div class="dmg-zone-num">${num}</div>
-        </div>`;
-      });
-
-      let legendItems = '';
-      allZoneData.forEach(({ num, name, loc, conf }) => {
-        const confStr = conf != null ? `точность ${conf}%` : '';
-        legendItems += `<div class="dmg-photo-legend-item">
-          <div class="dmg-photo-legend-idx">${num}</div>
-          <div style="flex:1">
-            <div class="dmg-photo-legend-name">${esc(name)}${loc ? ' · ' + esc(loc) : ''}</div>
-            ${confStr ? `<div class="dmg-photo-legend-meta">
-              ${confStr ? `<span class="dmg-photo-legend-acc">${esc(confStr)}</span>` : ''}
-            </div>` : ''}
-          </div>
-        </div>`;
-      });
-
-      return `<div class="dmg-diagram">
-        ${headerHtml}
-        <div class="dmg-diagram-stage photo-mode">
-          <img class="dmg-photo" src="${photoSrc}" alt="Анализируемое фото">
-          <div class="dmg-markers">${zones}</div>
-        </div>
-        ${legendItems ? `<div class="dmg-photo-legend">
-          <div class="dmg-photo-legend-title">обнаружено дефектов: ${allZoneData.length}</div>
-          ${legendItems}
-        </div>` : ''}
+  function renderDamagePhoto(damages) {
+    if (!analysisPhoto) return '';
+    const markers = damages.map(({ bbox }, index) => {
+      if (!bbox) return '';
+      const { x, y, w, h } = bbox;
+      if (![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 ||
+          w <= 0 || h <= 0 || x + w > 100 || y + h > 100) return '';
+      return `<div class="dmg-zone" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%">
+        <span class="dmg-zone-num">${index + 1}</span>
       </div>`;
-    }
-    // ── End photo mode ──────────────────────────────────────────────────────
-
-    if (!multiView) {
-      // Single view
-      const side = hasRight ? 'r' : 'l';
-      const { svgH, markers } = buildSideContent(side);
-      const sideLabel = side === 'r' ? 'ПРАВЫЙ БОК' : 'ЛЕВЫЙ БОК';
-      const viewsBar = `<div class="dmg-views-bar">
-        <button class="dmg-view-btn active">${sideLabel}</button>
-      </div>`;
-      return `<div class="dmg-diagram">
-        ${headerHtml}${viewsBar}
-        <div class="dmg-diagram-stage">
-          ${carSVG(svgH, side === 'r')}
-          <div class="dmg-markers">${markers}</div>
-        </div>
-      </div>`;
-    }
-
-    // Multi-view slider: left + right tabs
-    const lContent = buildSideContent('l');
-    const rContent = buildSideContent('r');
-    const lSvg  = carSVG(lContent.svgH, false);
-    const rSvg  = carSVG(rContent.svgH, true);
-    const uid   = 'diag_' + Math.random().toString(36).slice(2, 7);
-
-    return `<div class="dmg-diagram" id="${uid}">
-      ${headerHtml}
-      <div class="dmg-views-bar">
-        <button class="dmg-view-btn active" onclick="switchDiagView('${uid}','l')">ЛЕВЫЙ БОК</button>
-        <button class="dmg-view-btn"        onclick="switchDiagView('${uid}','r')">ПРАВЫЙ БОК</button>
-      </div>
-      <div class="dmg-diagram-stage" data-view="l">
-        ${lSvg}
-        <div class="dmg-markers">${lContent.markers}</div>
-      </div>
-      <div class="dmg-diagram-stage" data-view="r" style="display:none">
-        ${rSvg}
-        <div class="dmg-markers">${rContent.markers}</div>
+    }).join('');
+    return `<div class="dmg-diagram">
+      <div class="dmg-diagram-stage photo-mode">
+        <img class="dmg-photo" src="${analysisPhoto}" alt="Главное фото анализа">
+        <div class="dmg-markers" aria-hidden="true">${markers}</div>
       </div>
     </div>`;
-  }
-
-  function switchDiagView(uid, view) {
-    const wrap = document.getElementById(uid);
-    if (!wrap) return;
-    wrap.querySelectorAll('.dmg-diagram-stage').forEach(s => {
-      s.style.display = s.dataset.view === view ? '' : 'none';
-    });
-    wrap.querySelectorAll('.dmg-view-btn').forEach((b, i) => {
-      b.classList.toggle('active', (i === 0 && view === 'l') || (i === 1 && view === 'r'));
-    });
   }
 
   const bodyPartImages = [
@@ -2630,6 +2317,7 @@
     ['front-bumper', 'Передний бампер', /передн\S*\s+бампер|бампер\S*\s+спереди/i],
     ['hood', 'Капот', /капот/i],
     ['headlight', 'Фара', /(?:^|[^\p{L}])фар(?:а|у|ы|е|ой|ами|ам|ах)?(?!\p{L})/iu],
+    ['rear-quarter', 'Заднее крыло', /задн\p{L}*\s+(?:(?:лев|прав)\p{L}*\s+)?крыл[оаеуы](?!\p{L})/iu],
     ['fender', 'Крыло', /(?:^|[^\p{L}])крыл[оаеуы](?!\p{L})/iu],
     ['door', 'Дверь', /двер[ьиьюея]/i],
     ['rocker', 'Порог', /порог/i],
@@ -3160,6 +2848,14 @@
     });
   });
 
+  function laborPreviewNotes(report) {
+    const panels = report.labor_preview_panels || [];
+    return `${report.labor_preview_partial && panels.length
+      ? `<p class="parts-note">Учтены работы по деталям: ${panels.map(esc).join(', ')}.</p>`
+      : ''}
+      <p class="parts-note">Справочный диапазон без запчастей и материалов. Итог зависит от осмотра, региона и сервиса.</p>`;
+  }
+
   function repairEstimateHTML(report) {
     const data = report.data || report;
     const range = cost => cost ? fmtRange(cost.min, cost.max) : 'Уточняется после осмотра';
@@ -3172,7 +2868,7 @@
           ? `<ul class="repair-options">${damage.repair_options.map(option => `<li>
               <strong>${esc(option.method)}</strong> · работы: ${range(option.cost)}
               <div>${esc(option.condition)}</div>
-              ${option.cost && option.operations?.length ? `<div>Учтено: ${esc(option.operations.join(', '))}</div>` : ''}
+              ${option.operations?.length ? `<div>Операции: ${esc(option.operations.join(', '))}</div>` : ''}
               ${option.needs_part ? '<div>Новая деталь · требует подбора</div>' : ''}
             </li>`).join('')}</ul>`
           : `<div>Работы · ${range(damage.estimated_cost_rub)}</div>`}
@@ -3186,9 +2882,10 @@
     return `<section class="summary-card">
       <h2>Варианты ремонта и смета</h2>
       ${rows}
-      <div class="summary-row total"><span class="sum-label">Общий ориентир работ</span>
+      <div class="summary-row total"><span class="sum-label">${report.labor_preview && report.labor_preview_partial ? 'Ориентир по оценённым работам' : 'Общий ориентир работ'}</span>
         <span class="sum-total">${range(report.labor_preview || (report.estimate_excludes_parts ? data.summary?.total_estimated_cost : null))}</span></div>
-      <p class="parts-note">Без запчастей и материалов. Региональные тарифы не подтверждены. Сценарии для одной детали альтернативны.</p>
+      ${laborPreviewNotes(report)}
+      <p class="parts-note">Сценарии для одной детали альтернативны.</p>
       ${!adminAnalysis && report.part_price_reference?.quote ? `<p><strong>Подтверждённая позиция прайса</strong><br>
         OEM ${esc(report.part_price_reference.oem)} · ${esc(formatPartQuote(report.part_price_reference.quote))}</p>` : ''}
       ${!adminAnalysis && recommendations.length ? `<h3>Рекомендации</h3>
@@ -3212,10 +2909,6 @@
       const { jsPDF } = window.jspdf;
       const resultWrapEl = document.getElementById('resultWrap');
 
-      // Собираем данные для PDF до клонирования
-      const photoImgEl = document.querySelector('#multiPreview .multi-preview-main img');
-      const photoSrc = photoImgEl ? photoImgEl.src : null;
-
       const inspTypeSel = document.getElementById('inspectionType');
       const inspTypeTxt = document.getElementById('inspectionTypeText');
       let inspectionLabel = '';
@@ -3232,12 +2925,11 @@
         logging: false,
         onclone: (doc) => {
           // Скрываем кнопки действий в клоне для чистого PDF
-          const actionRow = doc.querySelector('.action-row');
-          if (actionRow) actionRow.style.display = 'none';
+          doc.querySelectorAll('.action-row, [data-pdf-hide]').forEach(element => { element.style.display = 'none'; });
           doc.querySelectorAll('.part-price details').forEach(details => { details.style.display = 'none'; });
           doc.querySelectorAll('.dmg-details').forEach(details => { details.open = true; });
 
-          // Вставляем блок с фото и типом осмотра в начало resultWrap
+          // Добавляем тип осмотра и полную смету в PDF
           const rw = doc.getElementById('resultWrap');
           if (!rw) return;
           const estimate = rw.querySelector('[data-pdf-estimate]');
@@ -3254,22 +2946,16 @@
             align-items: flex-start;
           `;
 
-          // Фото
-          let photoHtml = '';
-          if (photoSrc) {
-            photoHtml = `<img src="${photoSrc}" style="width:160px;height:120px;object-fit:cover;flex-shrink:0;border:1px solid rgba(24,24,24,0.15);display:block;">`;
-          }
-
           // Тип осмотра
           const infoHtml = `
             <div style="flex:1;min-width:0">
               <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#888888;margin-bottom:6px;font-weight:500;">Тип осмотра</div>
-              <div style="font-size:15px;font-weight:500;color:#181818;">${inspectionLabel || '—'}</div>
+              <div style="font-size:15px;font-weight:500;color:#181818;">${esc(inspectionLabel || '—')}</div>
               <div style="margin-top:12px;font-size:11px;color:#bbb;">car-scan.ru · Carscan</div>
             </div>
           `;
 
-          header.innerHTML = (photoSrc ? photoHtml : '') + infoHtml;
+          header.innerHTML = infoHtml;
           rw.insertBefore(header, rw.firstChild);
         }
       });
@@ -3333,6 +3019,7 @@
   function resetForm() {
     if (!adminAnalysis) sessionStorage.removeItem('ao_open_report');
     lastAnalysisResult = null;
+    setAnalysisPhoto();
     removeFile();
     hideError();
     hideResult();

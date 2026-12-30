@@ -156,6 +156,7 @@ class RepairOption(BaseModel):
 class DamageItem(BaseModel):
     type: Literal["scratch", "dent", "crack", "deformation", "corrosion", "other"]
     location: str
+    location_uncertain: bool = False
     severity: Literal["cosmetic", "minor", "moderate", "severe", "critical"]
     size_label: Optional[Literal["небольшое", "среднее", "крупное"]] = None
     description: str
@@ -250,13 +251,17 @@ Allowed values:
 - repair_method (Russian): полировка|PDR|покраска детали|покраска+рихтовка|замена детали
 - bbox: coordinates on the FIRST photo only, as percentages of its width and height (x,y = top-left corner). Return null if the damage is not visible in the first photo or coordinates are uncertain.
 - Use only qualitative size labels. Never estimate surface area or dimensions in physical units from these photos.
-- If the exact part cannot be identified, describe the wider body area. If near a wheel arch, use «нижняя часть кузова у колёсной арки» and set both flags below.
+- Inspect panel seams on every view. Return one entry per distinguishable damaged panel across all views. If a defect crosses a seam, report the visible portion on each panel separately, with its own location and first-photo box. For example, visible damage on the front fender, front door and rear door requires three entries even when it follows one continuous scrape.
+- Name a single panel in the nominative case, including front/rear and left/right when visible. Put the sub-area in description (e.g. «кромка у арки»), not in the panel name. Do not guess the side. If one panel shows multiple defects, use its principal defect as type and mention the others in the description.
+- Use location_uncertain only for the specific damaged area whose panel cannot be identified. Describe the smallest visible area. Use «нижняя часть кузова у колёсной арки» only if that unidentifiable area is near an arch. Never replace identifiable neighbouring panels with that area or count any of their damage again there.
+- Judge vehicle make/model/year confidence independently of damage recognition. An unidentified vehicle can have clear panel damage. Use analysis_confidence for the damage assessment and missing_angles for specific useful follow-up shots, even when photo quality is good.
 - Drivability cannot be established from photos. Always return null. Report repair time only if justified, otherwise use «Уточняется после осмотра».
 - For dents, provide separate conditional estimates for PDR if the paint is intact and the crease can be removed, and straightening with paint if inspection indicates it is necessary. For corrosion, recommend cleaning and inspection first, followed conditionally by treatment and paint for superficial corrosion or metal repair if there is perforation or loss of strength.
 - For dents and corrosion use only repair_estimates, with null if a price range cannot be justified. These scenarios are alternatives, never add them together.
 
-Costs in RUB: polish 2000-8000, PDR 3000-15000, paint 8000-25000. Keep all estimates labor-only, even when the price of a replacement part is unknown.
-For visible bumper damage where repair versus replacement is a plausible decision, use repair_estimates.bumper_restore and bumper_replace_paint for separate labor-only ranges. Use null per scenario if unsupported. For each, include only the operations actually priced in repair_operations (same keys; short Russian strings). For restoration, consider removal and refitting, plastic repair and paint as applicable. For replacement, consider removing the old bumper, installing the new one and painting it. Do not invent regional rates or transfer the price of one scenario to another.
+Reference labor ranges in RUB: polish 2000-8000, PDR 3000-15000, paint 8000-25000. Use only a relevant reference range, calibrated to the visible severity and the operation. Without applicable reference data, use null. Keep estimates labor-only even when a replacement part has to be identified. Do not price ambiguous body areas.
+For other clearly identified panels, propose up to two plausible conditional repair_options. Each must specify a repair, what an inspection should verify to choose it, and its operations. Set needs_part for replacement. Include these options and concrete shop questions even if all prices are null. For dent, corrosion and bumper alternatives use repair_estimates and repair_operations instead. Do not force a replacement alternative when it is unsupported.
+For visible bumper damage where repair versus replacement is a plausible decision, use repair_estimates.bumper_restore and bumper_replace_paint for separate labor-only ranges. Use null per scenario if unsupported. List the proposed operations in repair_operations (same keys; short Russian strings). Where a cost is given, include only operations covered by that range. For restoration, consider removal and refitting, plastic repair and paint as applicable. For replacement, consider removing the old bumper, installing the new one and painting it. Do not invent regional rates or transfer the price of one scenario to another.
 Never guess an OEM code or a supplier price.
 Put all monetary amounts exclusively in the numeric cost fields, never in descriptions or recommendations.
 
@@ -275,7 +280,8 @@ Return this JSON structure:
       "repair_method": "полировка|PDR|покраска детали|покраска+рихтовка|замена детали",
       "estimated_cost_rub": {"min": number, "max": number} or null,
       "repair_estimates": {"pdr": range or null, "straighten_paint": range or null, "treat_paint": range or null, "metal_repair": range or null, "bumper_restore": range or null, "bumper_replace_paint": range or null},
-      "repair_operations": {"bumper_restore": ["in Russian"], "bumper_replace_paint": ["in Russian"]},
+      "repair_operations": {"pdr": ["in Russian"], "straighten_paint": [], "treat_paint": [], "metal_repair": [], "bumper_restore": [], "bumper_replace_paint": []},
+      "repair_options": [{"method": "in Russian", "condition": "specific inspection finding in Russian", "cost": range or null, "operations": ["in Russian"], "needs_part": true or false}],
       "service_questions": ["up to two short actionable questions in Russian about what the shop should verify"],
       "bbox": {"x": number, "y": number, "w": number, "h": number} or null
     }
@@ -305,10 +311,10 @@ Context:
 - Inspection type: {inspection_type}
 
 Instructions:
-- Identify ALL visible damage
+- Follow the seams and list each visibly damaged panel separately. Use an ambiguous area only for a remaining defect that cannot be assigned to a panel.
 - Use one short sentence per description and avoid repeating it in recommendations
 - Provide a repair cost range in RUB only when supported by the photos and the specified repair scenario
-- If unsure about something, set low confidence and recommend in-person inspection
+- Report uncertainty separately for vehicle identification and damage recognition. For ambiguous damage suggest the exact additional views that would help.
 - Describe damage location and repair method in Russian
 
 Return ONLY the JSON object, no markdown, no ```json wrapper."""
@@ -439,7 +445,7 @@ def clean_json(raw: str) -> str:
 REPAIR_SCENARIOS = {
     "dent": (
         ("pdr", "PDR", "Если покрытие цело и залом можно выправить без покраски."),
-        ("straighten_paint", "Рихтовка с покраской", "Если очный осмотр подтвердит необходимость."),
+        ("straighten_paint", "Рихтовка с покраской", "Если покрытие повреждено или залом нельзя убрать без покраски."),
     ),
     "corrosion": (
         ("treat_paint", "Обработка с покраской", "Если после зачистки подтвердится поверхностная коррозия."),
@@ -475,6 +481,43 @@ def normalize_cost(value):
     return cost if cost["max"] > 0 else None
 
 
+def is_uncertain_location(damage):
+    location = (damage.get("location") or "").strip().casefold()
+    return (
+        damage.get("location_uncertain") is True
+        or location in {"", "кузов", "панель кузова", "боковая часть кузова"}
+        or bool(re.match(
+            r"(?:нижняя часть кузова|зона (?:кузова|кол[её]сной арки)|деталь требует уточнения)",
+            location,
+        ))
+    )
+
+
+def repair_steps(value):
+    if not isinstance(value, list):
+        return []
+    return [step.strip()[:120] for step in value[:6] if isinstance(step, str) and step.strip()]
+
+
+def normalize_repair_options(value):
+    if not isinstance(value, list):
+        return []
+    options = []
+    for option in value[:2]:
+        if not isinstance(option, dict):
+            continue
+        try:
+            parsed = RepairOption.model_validate({
+                **option, "cost": normalize_cost(option.get("cost")),
+                "operations": repair_steps(option.get("operations")),
+            })
+        except ValueError:
+            continue
+        if parsed.method.strip() and parsed.condition.strip() and parsed.operations:
+            options.append(parsed.model_dump())
+    return options
+
+
 def normalize_damage(d: dict) -> dict:
     """Нормализует повреждение из ответа модели в нашу схему."""
     damage_type = d.get('type', 'other')
@@ -482,7 +525,8 @@ def normalize_damage(d: dict) -> dict:
     location = d.get('location') or 'Деталь требует уточнения'
     if d.get('location_uncertain') is True and d.get('near_wheel_arch') is True:
         location = 'нижняя часть кузова у колёсной арки'
-    cost = normalize_cost(d.get('estimated_cost_rub') or d.get('estimated_cost') or d.get('cost'))
+    uncertain = is_uncertain_location({**d, "location": location})
+    cost = None if uncertain else normalize_cost(d.get('estimated_cost_rub') or d.get('estimated_cost') or d.get('cost'))
 
     # repair_method: нормализуем на русский
     method_map = {
@@ -505,11 +549,13 @@ def normalize_damage(d: dict) -> dict:
     operations = d.get('repair_operations')
     operations = operations if isinstance(operations, dict) else {}
     bumper = (
-        re.search(r"(?<!\w)бампер\w*", location, re.I)
+        not uncertain and re.fullmatch(r"(?:(?:передний|задний) )?бампер", location, re.I)
         and (damage_type in {'crack', 'deformation'} or method == 'замена детали'
              or any(key in estimates and estimates[key] is not None for key, *_ in BUMPER_SCENARIOS))
     )
-    scenarios = BUMPER_SCENARIOS if bumper else REPAIR_SCENARIOS.get(damage_type, ())
+    scenarios = ()
+    if not uncertain:
+        scenarios = BUMPER_SCENARIOS if bumper else REPAIR_SCENARIOS.get(damage_type, ())
     options = []
     for key, label, condition in scenarios:
         steps = operations.get(key)
@@ -517,8 +563,7 @@ def normalize_damage(d: dict) -> dict:
             "method": label,
             "condition": condition,
             "cost": normalize_cost(estimates.get(key)),
-            "operations": [step.strip()[:120] for step in steps[:6] if isinstance(step, str) and step.strip()]
-            if isinstance(steps, list) else [],
+            "operations": repair_steps(steps),
             "needs_part": key == 'bumper_replace_paint',
         })
     questions = d.get('service_questions')
@@ -536,9 +581,24 @@ def normalize_damage(d: dict) -> dict:
             cost = range_envelope([option["cost"] for option in options]) or cost
         method = 'Выбор между восстановлением и заменой после осмотра'
     elif options:
+        if not questions:
+            questions = ([
+                "Есть ли после зачистки сквозные участки и насколько прочен металл вокруг?",
+                "Достаточно ли обработки и окраски или в смету нужно включить ремонт металла?",
+            ] if damage_type == "corrosion" else [
+                "Цело ли покрытие на заломе и можно ли подвести инструмент для PDR?",
+                "По какому признаку нужна рихтовка с окраской и какие операции входят в смету?",
+            ])
         method = ('Сначала зачистка и осмотр' if damage_type == "corrosion"
                   else 'Способ ремонта уточняется на осмотре')
         cost = range_envelope([option["cost"] for option in options]) or cost
+    elif uncertain:
+        method = 'Панель требует уточнения'
+        questions = []
+    else:
+        options = normalize_repair_options(d.get("repair_options"))
+        if options:
+            cost = range_envelope([option["cost"] for option in options])
 
     raw_bbox = d.get('bbox')
     bbox = None
@@ -556,6 +616,7 @@ def normalize_damage(d: dict) -> dict:
     return {
         'type': damage_type,
         'location': location,
+        'location_uncertain': uncertain,
         'severity': d.get('severity', 'moderate'),
         'size_label': size if size in ('небольшое', 'среднее', 'крупное') else None,
         'description': d.get('description', ''),
@@ -1014,21 +1075,50 @@ def redact_report(value, *, paid):
 def report_offer(report):
     data = report.get("data") or report
     damages = data.get("damages") or []
-    labor = [normalize_cost(damage.get("estimated_cost_rub")) for damage in damages]
+    priced_panels = {}
+    offer = False
+    partial = False
+    for damage in damages:
+        if is_uncertain_location(damage):
+            partial = True
+            continue
+        location = damage["location"].strip()
+        cost = normalize_cost(damage.get("estimated_cost_rub"))
+        options = damage.get("repair_options") or []
+        questions = damage.get("service_questions") or []
+        has_options = any(option.get("method") and option.get("condition") for option in options)
+        method = (damage.get("repair_method") or "").casefold()
+        has_priced_repair = cost is not None and method in {
+            "полировка", "pdr", "покраска детали", "покраска+рихтовка", "замена детали",
+        }
+        offer = offer or (has_options and bool(questions)) or has_priced_repair
+        partial |= cost is None or any(normalize_cost(option.get("cost")) is None for option in options)
+        if cost:
+            # Legacy analyses can list several defects on a single panel. Their work may overlap.
+            label, previous = priced_panels.get(location.casefold(), (location, None))
+            partial |= previous is not None
+            priced_panels[location.casefold()] = (label, range_envelope([previous, cost]))
+
     meta = data.get("meta") or {}
     confidence = meta.get("analysis_confidence")
     return {
-        "labor_preview": sum_labor_ranges(labor),
-        "offer_repair_report": any(labor),
-        "retry_with_more_photos": not damages and (
-            meta.get("photo_quality") != "good"
+        "labor_preview": sum_labor_ranges([cost for _, cost in priced_panels.values()]),
+        "labor_preview_panels": [MONEY_TEXT.sub("сумма в смете", label) for label, _ in priced_panels.values()],
+        "labor_preview_partial": partial,
+        "offer_repair_report": offer,
+        "retry_with_more_photos": not offer and (
+            bool(damages) or bool(meta.get("missing_angles")) or meta.get("photo_quality") != "good"
             or not isinstance(confidence, (int, float)) or confidence < 60
         ),
     }
 
 
 def report_for_customer(report, *, paid):
-    return {**redact_report(report, paid=paid), **report_offer(report)}
+    visible = redact_report(report, paid=paid)
+    data = visible.get("data") or visible
+    for damage in data.get("damages") or []:
+        damage["location_uncertain"] = is_uncertain_location(damage)
+    return {**visible, **report_offer(report)}
 
 
 @app.get("/profile/{user_id}/analyses")
@@ -1528,7 +1618,7 @@ async def create_payment(data: PaymentCreateRequest, request: Request):
         if report["paid_at"]:
             raise HTTPException(status_code=409, detail="Отчёт уже оплачен")
         if not report_offer(json.loads(report["result"]))["offer_repair_report"]:
-            raise HTTPException(status_code=409, detail="Для этого анализа пока нет сметы работ.")
+            raise HTTPException(status_code=409, detail="По этим фото пока недостаточно данных для подробного отчёта. Добавьте ракурсы и повторите анализ.")
         metadata.update(type="report", report_id=str(data.report_id), user_id="")
 
     idempotency_key = str(uuid.uuid4())
