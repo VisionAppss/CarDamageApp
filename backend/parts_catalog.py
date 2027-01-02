@@ -92,3 +92,33 @@ def find_quote(path, *, vehicle, oem, now, max_age_hours):
     if best:
         best["price_rub"] = str(best["price_rub"])
     return best
+
+
+def normalize_vehicle_id(value):
+    value = re.sub(r"[ -]", "", value.strip().upper())
+    # Japanese frame numbers may be shorter than a standardized VIN.
+    return value if re.fullmatch(r"[A-Z0-9]{7,20}", value) and any(c.isdigit() for c in value) else None
+
+
+def find_fitments(path, *, vehicle_id, panels):
+    """Match exact vehicle identifiers and panel descriptions in an approved catalog export."""
+    def panel_key(panel):
+        return " ".join(panel.lower().replace("ё", "е").split())
+
+    matches = {panel_key(panel): set() for panel in panels}
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        reader = csv.DictReader(source)
+        if not {"vehicle_id", "location", "vehicle", "oem"}.issubset(reader.fieldnames or []):
+            raise ValueError("Invalid fitment CSV columns")
+        for row in reader:
+            if normalize_vehicle_id(row.get("vehicle_id") or "") != vehicle_id:
+                continue
+            key = panel_key(row.get("location") or "")
+            vehicle = (row.get("vehicle") or "").strip()
+            oem = normalize_oem(row.get("oem") or "")
+            if key in matches and 0 < len(vehicle) <= 120 and oem:
+                matches[key].add((vehicle, oem))
+    return {
+        panel: next(iter(matches[panel_key(panel)]))
+        for panel in panels if len(matches[panel_key(panel)]) == 1
+    }

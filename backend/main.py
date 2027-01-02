@@ -19,6 +19,7 @@ import random
 import re
 import time
 import configparser
+import csv
 
 logger = logging.getLogger("uvicorn.error")
 from email.mime.multipart import MIMEMultipart
@@ -40,7 +41,9 @@ from pydantic import BaseModel, Field, field_validator
 import yookassa
 from yookassa import Configuration as YKConfig, Payment as YKPayment
 from avito import ListingImportError, MAX_PHOTOS, PHOTO_TYPES, import_listing_photos
-from parts_catalog import UNCONFIRMED_PRICE, find_quote, resolve_catalog_path
+from parts_catalog import (
+    UNCONFIRMED_PRICE, find_fitments, find_quote, normalize_vehicle_id, resolve_catalog_path,
+)
 
 
 # === КОНФИГУРАЦИЯ ===
@@ -1051,7 +1054,7 @@ async def get_profile(user_id: str):
 ESTIMATE_FIELDS = {
     "estimated_cost_rub", "average_part_price_rub", "total_estimated_cost", "estimated_cost",
     "cost", "repair_estimates", "repair_options", "repair_method", "service_questions",
-    "description", "recommendations", "part_price_reference", "price_rub",
+    "description", "recommendations", "part_price_reference", "parts_fitment", "price_rub",
 }
 MONEY_TEXT = re.compile(
     r"\d[\d \u00a0\u202f.,]*(?:[–—-]\s*\d[\d \u00a0\u202f.,]*)?"
@@ -1299,10 +1302,44 @@ async def lookup_part_quote(data: PartPriceRequest):
         ) if max_age > 0 else None
     except FileNotFoundError:
         quote = None
-    except (OSError, UnicodeError, ValueError) as exc:
+    except (OSError, UnicodeError, ValueError, csv.Error) as exc:
         logger.warning("Parts catalog could not be read: file=%s error=%s", path.name, exc)
         quote = None
     return quote
+
+
+async def auto_match_parts(vehicle_id, damages):
+    panels = {
+        damage["location"] for damage in damages
+        if not is_uncertain_location(damage) and (
+            damage.get("repair_method") == "замена детали"
+            or any(option.get("needs_part") for option in damage.get("repair_options") or [])
+        )
+    }
+    if not panels:
+        return {"items": [], "message": "В отчёте нет деталей для подбора по каталогу."}
+    try:
+        fitments = await asyncio.to_thread(
+            find_fitments, Path("/app/price-data/parts_fitment.csv"),
+            vehicle_id=vehicle_id, panels=panels,
+        )
+    except FileNotFoundError:
+        return {"items": [], "message": "Каталог применимости пока не подключён."}
+    except (OSError, UnicodeError, ValueError, csv.Error):
+        logger.warning("Parts fitment catalog could not be read")
+        return {"items": [], "message": "Каталог применимости временно недоступен."}
+    items = []
+    for panel in sorted(panels):
+        if panel not in fitments:
+            items.append({"location": panel, "message": "Однозначный OEM в каталоге не найден."})
+            continue
+        vehicle, oem = fitments[panel]
+        quote = await lookup_part_quote(PartPriceRequest(vehicle=vehicle, oem=oem, fitment_confirmed=True))
+        items.append({
+            "location": panel, "oem": oem, "quote": quote,
+            "message": None if quote else UNCONFIRMED_PRICE,
+        })
+    return {"items": items}
 
 
 @app.post("/analyze")
@@ -1326,23 +1363,31 @@ async def admin_analyze_image(
     file: UploadFile = File(...),
     extra_files: List[UploadFile] = File(default=[]),
     inspection_type: str = Form(default="страховой случай"),
+    parts_vehicle_id: str = Form(default="", max_length=32),
     parts_vehicle: str = Form(default="", max_length=120),
     parts_oem: str = Form(default="", max_length=60),
     parts_fitment_confirmed: bool = Form(default=False),
 ):
+    vehicle_id = normalize_vehicle_id(parts_vehicle_id) if parts_vehicle_id.strip() else None
+    if parts_vehicle_id.strip() and not vehicle_id:
+        raise HTTPException(422, "Проверьте формат VIN или номера кузова.")
     vehicle, oem = parts_vehicle.strip(), parts_oem.strip()
     part_request = None
     if vehicle or oem or parts_fitment_confirmed:
         if not (vehicle and oem and parts_fitment_confirmed):
             raise HTTPException(422, "Для поиска цены укажите автомобиль, OEM и подтвердите применимость детали.")
         part_request = PartPriceRequest(vehicle=vehicle, oem=oem, fitment_confirmed=True)
-    return await record_analysis(file, inspection_type, extra_files, full_report=True, part_request=part_request)
+    return await record_analysis(
+        file, inspection_type, extra_files, full_report=True, part_request=part_request,
+        parts_vehicle_id=vehicle_id,
+    )
 
 
 async def record_analysis(
     file: UploadFile, inspection_type: str, extra_files: List[UploadFile],
     *, current_user: Optional[dict] = None, full_report: bool = False, internal: bool = False,
     part_request: Optional[PartPriceRequest] = None,
+    parts_vehicle_id: Optional[str] = None,
 ):
     report_id = uuid.uuid4()
     internal = internal or full_report
@@ -1359,6 +1404,7 @@ async def record_analysis(
         return await run_analysis(
             file, inspection_type, extra_files, report_id=report_id,
             current_user=current_user, full_report=full_report, internal=internal, part_request=part_request,
+            parts_vehicle_id=parts_vehicle_id,
         )
     except HTTPException as exc:
         status = exc.status_code
@@ -1388,6 +1434,7 @@ async def run_analysis(
     file: UploadFile, inspection_type: str, extra_files: List[UploadFile],
     *, report_id: uuid.UUID, current_user: Optional[dict], full_report: bool, internal: bool,
     part_request: Optional[PartPriceRequest] = None,
+    parts_vehicle_id: Optional[str] = None,
 ):
     if len(extra_files) >= MAX_PHOTOS:
         raise HTTPException(status_code=400, detail=f"Загрузите не более {MAX_PHOTOS} фото")
@@ -1533,6 +1580,8 @@ async def run_analysis(
         "estimate_excludes_parts": True,
     }
 
+    if full_report and parts_vehicle_id:
+        result["parts_fitment"] = await auto_match_parts(parts_vehicle_id, result_data["damages"])
     if full_report and part_request:
         result["part_price_reference"] = {
             "oem": part_request.oem,
