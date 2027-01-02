@@ -1307,10 +1307,7 @@
 
     <details class="part-price" id="analysisParts" hidden>
       <summary>Подбор запчастей</summary>
-      <p class="parts-note">Введите VIN или номер кузова. После анализа подберём OEM для деталей, которым может потребоваться замена, и проверим цену в прайсе.</p>
-      <div class="part-quote">
-        <label>VIN или номер кузова <input id="analysisPartsVehicleId" maxlength="32" autocomplete="off"></label>
-      </div>
+      <p class="parts-note">Добавьте крупное фото заводской таблички или маркировки кузова. CarScan сам прочитает VIN или номер кузова, подберёт OEM для деталей под замену и проверит цены в прайсе.</p>
       <p class="parts-note">Ручная проверка по известному OEM</p>
       <div class="part-quote">
         <label>Автомобиль по каталогу <input id="analysisPartsVehicle" list="partsVehicles" maxlength="120"></label>
@@ -1888,7 +1885,6 @@
     fd.append('inspection_type', selectedInspection);
     fd.append('photos_count', currentFiles.length);
     if (adminAnalysis) {
-      fd.append('parts_vehicle_id', document.getElementById('analysisPartsVehicleId').value.trim());
       fd.append('parts_vehicle', document.getElementById('analysisPartsVehicle').value.trim());
       fd.append('parts_oem', document.getElementById('analysisPartsOEM').value.trim());
       fd.append('parts_fitment_confirmed', String(document.getElementById('analysisPartsFitment').checked));
