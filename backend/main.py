@@ -1194,7 +1194,8 @@ async def listing_photos(data: ListingPhotoRequest):
     try:
         photos = await import_listing_photos(data.url)
     except ListingImportError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        logger.warning("Avito photo import failed: %s", exc.reason)
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return JSONResponse({"photos": photos}, headers={"Cache-Control": "no-store"})
 
 
@@ -1234,7 +1235,7 @@ async def nearby_services(data: ServiceSearchRequest, response: Response):
         raise HTTPException(502, "Не удалось подключиться к каталогу 2ГИС.") from None
     if upstream.status_code in (401, 403) or code in ("401", "403"):
         logger.warning("2GIS search refused access: status=%s", code if code in ("401", "403") else upstream.status_code)
-        raise HTTPException(502, "2ГИС отклонил доступ к каталогу. Проверьте ключ и разрешения Places API.")
+        raise HTTPException(502, "Поиск автосервисов временно недоступен.")
     if upstream.status_code == 429 or code == "429":
         logger.warning("2GIS search rate limited: status=%s", upstream.status_code)
         raise HTTPException(502, "Исчерпан лимит запросов к 2ГИС.")
